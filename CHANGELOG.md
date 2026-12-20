@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Requires Home Assistant 2026.12 or newer. The tests now run against Home
+  Assistant 2026.12.3
+
 ## 0.1.0 - 2026-12-20
 
 First release.

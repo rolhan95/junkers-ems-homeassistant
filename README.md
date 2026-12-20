@@ -54,7 +54,7 @@ needs no YAML and no MQTT.
 
 ## Requirements
 
-- Home Assistant 2026.10 or newer
+- Home Assistant 2026.12 or newer
 - An EMS-ESP gateway that Home Assistant can reach in the network
 - A boiler on the EMS bus that EMS-ESP recognises. A heating controller is
   optional.
