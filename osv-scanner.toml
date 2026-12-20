@@ -1,0 +1,26 @@
+# Accepted findings of the OSV-Scanner, each with a reason and an end date.
+#
+# orjson is not a dependency of this integration. It is installed in the test
+# environment as a dependency of Home Assistant core, which pins orjson 3.13.0.
+# On 2026-12-20 that is the latest orjson release and no fixed version exists.
+# The integration does not call orjson. Re-check when the date is reached.
+
+[[IgnoredVulns]]
+id = "PYSEC-2026-4403"
+ignoreUntil = 2027-03-01
+reason = "orjson is pinned by Home Assistant core; no fixed version; not used by this integration"
+
+[[IgnoredVulns]]
+id = "PYSEC-2026-4404"
+ignoreUntil = 2027-03-01
+reason = "orjson is pinned by Home Assistant core; no fixed version; not used by this integration"
+
+[[IgnoredVulns]]
+id = "PYSEC-2026-4405"
+ignoreUntil = 2027-03-01
+reason = "orjson is pinned by Home Assistant core; no fixed version; not used by this integration"
+
+[[IgnoredVulns]]
+id = "PYSEC-2026-4406"
+ignoreUntil = 2027-03-01
+reason = "orjson is pinned by Home Assistant core; no fixed version; not used by this integration"

@@ -60,7 +60,7 @@ eingerichtet. Sie braucht kein YAML und kein MQTT.
 
 ## Voraussetzungen
 
-- Home Assistant 2026.10 oder neuer
+- Home Assistant 2026.12 oder neuer
 - Ein EMS-ESP-Gateway, das Home Assistant im Netzwerk erreicht
 - Eine Therme am EMS-Bus, die EMS-ESP erkennt. Ein Heizungsregler ist
   optional.
