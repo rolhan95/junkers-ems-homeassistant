@@ -2,6 +2,7 @@
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+markers = ["writes: the test may send POST requests to the mocked gateway"]
 
 [tool.coverage.run]
 source = ["custom_components/junkers_ems"]

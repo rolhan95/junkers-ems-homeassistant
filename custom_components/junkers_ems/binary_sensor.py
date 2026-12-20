@@ -16,7 +16,12 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DEVICE_BOILER, DEVICE_GATEWAY, DEVICE_THERMOSTAT
-from .coordinator import JunkersEmsConfigEntry, JunkersEmsCoordinator, JunkersEmsData
+from .coordinator import (
+    GAS_LOCK_INEFFECTIVE,
+    JunkersEmsConfigEntry,
+    JunkersEmsCoordinator,
+    JunkersEmsData,
+)
 from .entity import JunkersEmsEntity
 from .parsing import get_path, parse_bool
 
@@ -109,6 +114,16 @@ BINARY_SENSORS: tuple[EmsBinarySensorDescription, ...] = (
 )
 
 
+# Only with write access: the boiler keeps heating although it is locked.
+CONTROL_BINARY_SENSORS: tuple[BinarySensorEntityDescription, ...] = (
+    BinarySensorEntityDescription(
+        key=GAS_LOCK_INEFFECTIVE,
+        translation_key=GAS_LOCK_INEFFECTIVE,
+        device_class=BinarySensorDeviceClass.PROBLEM,
+    ),
+)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: JunkersEmsConfigEntry,
@@ -120,7 +135,17 @@ async def async_setup_entry(
 
     @callback
     def _add_new() -> None:
-        entities: list[EmsBinarySensor] = []
+        entities: list[BinarySensorEntity] = []
+        if (
+            coordinator.allow_write
+            and "control" not in added
+            and coordinator.data.gas_locked is not None
+        ):
+            added.add("control")
+            entities.extend(
+                DerivedBinarySensor(coordinator, description)
+                for description in CONTROL_BINARY_SENSORS
+            )
         for description in BINARY_SENSORS:
             uid = f"{description.device}_{description.key}"
             if uid in added or description.raw_value(coordinator.data) is None:
@@ -161,3 +186,22 @@ class EmsBinarySensor(JunkersEmsEntity, BinarySensorEntity):
         """Return the state, unknown if the value cannot be interpreted."""
         description = self.entity_description
         return description.value_fn(description.raw_value(self.coordinator.data))
+
+
+class DerivedBinarySensor(JunkersEmsEntity, BinarySensorEntity):
+    """A state computed by the integration (always on the boiler device)."""
+
+    def __init__(
+        self,
+        coordinator: JunkersEmsCoordinator,
+        description: BinarySensorEntityDescription,
+    ) -> None:
+        """Initialize the binary sensor."""
+        super().__init__(coordinator, DEVICE_BOILER, description.key)
+        self.entity_description = description
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return the computed state, unknown while it cannot be computed."""
+        value = self.coordinator.data.derived.get(self.entity_description.key)
+        return value if isinstance(value, bool) else None

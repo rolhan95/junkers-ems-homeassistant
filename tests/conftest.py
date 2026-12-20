@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Generator
 import copy
+from datetime import timedelta
+import re
 import sys
 from typing import Any
 
@@ -16,15 +18,23 @@ if sys.platform == "win32":  # pragma: no cover - local development on Windows o
 
     pytest_socket.disable_socket = lambda *a, **k: None
 
-from homeassistant.const import CONF_HOST, CONF_SCAN_INTERVAL
+from freezegun.api import FrozenDateTimeFactory
+from homeassistant.const import CONF_HOST, CONF_SCAN_INTERVAL, CONF_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
+from pytest_homeassistant_custom_component.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
 
 from custom_components.junkers_ems.const import CONF_ALLOW_WRITE, DOMAIN
 
 HOST = "192.168.1.50"
+TOKEN = "test-token"
 BASE = f"http://{HOST}/api"
 
 SYSTEM: dict[str, Any] = {
@@ -157,17 +167,28 @@ def _no_real_network(mock_async_zeroconf: Any) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _only_get_requests(
-    aioclient_mock: AiohttpClientMocker,
+def _only_expected_requests(
+    request: pytest.FixtureRequest, aioclient_mock: AiohttpClientMocker
 ) -> Generator[None]:
-    """This version only reads: no test may ever cause anything but a GET."""
+    """No test may send anything but GET, unless it is marked with ``writes``."""
+    seen: list[Any] = []
+    original = aioclient_mock.clear_requests
+
+    def _clear() -> None:
+        # Re-registering answers must not hide the requests made so far.
+        seen.extend(aioclient_mock.mock_calls)
+        original()
+
+    aioclient_mock.clear_requests = _clear
     yield
-    methods = {call[0] for call in aioclient_mock.mock_calls}
-    assert methods <= {"GET"}, f"Unexpected HTTP methods: {methods}"
+    seen.extend(aioclient_mock.mock_calls)
+    methods = {str(call[0]).upper() for call in seen}
+    allowed = {"GET", "POST"} if request.node.get_closest_marker("writes") else {"GET"}
+    assert methods <= allowed, f"Unexpected HTTP methods: {methods}"
 
 
 class MockGateway:
-    """Mocked EMS-ESP gateway whose answers can be changed between polls."""
+    """Mocked EMS-ESP gateway. Its answers follow the attributes below."""
 
     def __init__(self, aioclient_mock: AiohttpClientMocker) -> None:
         self._mock = aioclient_mock
@@ -176,36 +197,71 @@ class MockGateway:
         self.thermostat: dict[str, Any] | None = copy.deepcopy(THERMOSTAT)
         self.status = 200
         self.offline = False
+        # Writing
+        self.writes: list[tuple[str, Any, str | None]] = []
+        self.write_status = 200
+        self.write_offline = False
+        self.apply_writes = True
+        self.requests = 0
         self.apply()
 
     def apply(self) -> None:
-        """Register the current answers."""
+        """Register the answers (they always reflect the current attributes)."""
         self._mock.clear_requests()
+        api = re.compile(rf"^{re.escape(BASE)}/.+$")
+        self._mock.get(api, side_effect=self._get)
+        self._mock.post(api, side_effect=self._post)
+
+    async def _get(self, method: str, url: Any, data: Any) -> Any:
+        self.requests += 1
+        path = url.path.removeprefix("/api/")
         if self.offline:
-            for path in ("system", "boiler", "thermostat"):
-                self._mock.get(f"{BASE}/{path}", exc=TimeoutError())
-            return
+            return AiohttpClientMockResponse(method, url, exc=TimeoutError())
         if self.status != 200:
-            for path in ("system", "boiler", "thermostat"):
-                self._mock.get(f"{BASE}/{path}", status=self.status)
-            return
-        self._mock.get(f"{BASE}/system", json=self.system)
-        for path, payload in (("boiler", self.boiler), ("thermostat", self.thermostat)):
-            if payload is None:
-                self._mock.get(f"{BASE}/{path}", status=404, json={"message": "no"})
-            else:
-                self._mock.get(f"{BASE}/{path}", json=payload)
-        for path in ("boiler", "thermostat", "mixer"):
-            self._mock.get(
-                f"{BASE}/{path}/entities",
-                json={"example": {"name": "example", "writeable": False}},
+            return AiohttpClientMockResponse(method, url, status=self.status)
+        if path.endswith("/entities"):
+            return AiohttpClientMockResponse(
+                method, url, json={"example": {"name": "example", "writeable": False}}
             )
-        self._mock.get(f"{BASE}/mixer", status=404, json={"message": "no values"})
+        payload = {
+            "system": self.system,
+            "boiler": self.boiler,
+            "thermostat": self.thermostat,
+        }.get(path)
+        if payload is None:
+            return AiohttpClientMockResponse(
+                method, url, status=404, json={"message": "no values"}
+            )
+        return AiohttpClientMockResponse(method, url, json=copy.deepcopy(payload))
+
+    async def _post(self, method: str, url: Any, data: Any) -> Any:
+        self.requests += 1
+        path = url.path.removeprefix("/api/")
+        headers = self._mock.mock_calls[-1][3] or {}
+        value = data.get("value") if isinstance(data, dict) else None
+        self.writes.append((path, value, headers.get("Authorization")))
+        if self.offline or self.write_offline:
+            return AiohttpClientMockResponse(method, url, exc=TimeoutError())
+        if self.write_status != 200:
+            return AiohttpClientMockResponse(
+                method,
+                url,
+                status=self.write_status,
+                json={"message": f"Command {path}: {value} failed (Error)"},
+            )
+        if self.apply_writes:
+            if path == "boiler/heatingoff":
+                self.boiler["heatingoff"] = value
+            elif path == "boiler/heatingtemp":
+                self.boiler["heatingtemp"] = value
+            elif path == "thermostat/hc1/mode":
+                self.thermostat["hc1"]["mode"] = value
+        return AiohttpClientMockResponse(method, url, json={"message": "OK"})
 
     @property
     def calls(self) -> int:
         """Return the number of requests so far."""
-        return len(self._mock.mock_calls)
+        return self.requests
 
 
 @pytest.fixture
@@ -224,6 +280,28 @@ def mock_entry() -> MockConfigEntry:
         data={CONF_HOST: HOST, CONF_ALLOW_WRITE: False},
         options={CONF_SCAN_INTERVAL: 30},
     )
+
+
+@pytest.fixture
+def write_entry() -> MockConfigEntry:
+    """Return a config entry with write access and an access token."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title=f"Junkers EMS ({HOST})",
+        unique_id="ems-esp",
+        data={CONF_HOST: HOST, CONF_ALLOW_WRITE: True, CONF_TOKEN: TOKEN},
+        options={CONF_SCAN_INTERVAL: 30},
+    )
+
+
+async def tick(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: float
+) -> None:
+    """Move the clock forward and let the scheduled refresh run."""
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    # The scheduled refresh runs as a background task.
+    await hass.async_block_till_done(wait_background_tasks=True)
 
 
 async def setup_entry(hass: HomeAssistant, entry: MockConfigEntry) -> None:

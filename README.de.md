@@ -5,16 +5,28 @@
 Junkers EMS bindet eine Junkers-Gastherme über ein
 [EMS-ESP](https://emsesp.org)-Gateway in Home Assistant ein. Die Integration
 liest Therme und Heizungsregler über die REST-API des Gateways und ergänzt
-Kennzahlen, die zeigen, wie sich der Brenner verhält, zum Beispiel wenn die
-Therme neben einer Wärmepumpe nur die Spitzenlast abdeckt.
+Kennzahlen, die zeigen, wie sich der Brenner verhält. Auf Wunsch gibt sie die
+Therme frei oder sperrt sie, zum Beispiel wenn die Therme neben einer
+Wärmepumpe nur die Spitzenlast abdeckt.
 
 Die Integration wird vollständig in der Oberfläche von Home Assistant
 eingerichtet. Sie braucht kein YAML und kein MQTT.
 
 ## Funktionen
 
-- **Liest nur.** Diese Version schreibt nichts an das Gateway. Sie sendet
-  ausschließlich GET-Anfragen und kann an der Heizung nichts verändern.
+- **Liest nur, solange Sie nichts anderes erlauben.** Ohne Schreibzugriff
+  sendet die Integration ausschließlich Leseanfragen, hat keine schaltenden
+  Entitäten und kann an der Heizung nichts verändern.
+- **Gas-Freigabe** (mit Schreibzugriff): Ein Schalter gibt die Therme für den
+  Heizbetrieb frei oder sperrt sie. Eine Mindestlaufzeit nach der Freigabe und
+  eine Mindestsperrzeit nach der Sperre verhindern häufiges Umschalten.
+- **Legionellen-Freigabe** (mit Schreibzugriff): Eine Aktion gibt die Therme
+  einmalig für eine wählbare Dauer frei, zum Beispiel für die wöchentliche
+  Warmwasser-Desinfektion.
+- **Vorlauf-Obergrenze** (mit Schreibzugriff): Die höchste Vorlauftemperatur
+  der Therme lässt sich zwischen 30 und 75 °C einstellen.
+- **Betriebsart des Reglers** (mit Schreibzugriff): Frostschutz, Sparen,
+  Heizen oder Automatik.
 - **Drei Geräte** in Home Assistant: EMS-ESP-Gateway, Gastherme und
   Heizungsregler.
 - **Werte der Therme:** Vorlauf- und Rücklauftemperatur, Vorlauf-Soll,
@@ -69,9 +81,9 @@ Rechnernamen meldet, der mit `ems-esp` beginnt, wird von selbst angeboten.
 | Feld | Bedeutung |
 | --- | --- |
 | Adresse des Gateways | Rechnername oder IP-Adresse, zum Beispiel `ems-esp.local` |
-| Zugriffstoken | Optional. Bis EMS-ESP 3.9 ist zum Lesen kein Token nötig. Ab EMS-ESP 3.10 verlangt das Gateway auch zum Lesen einen API-Schlüssel. |
+| Zugriffstoken | Für den Schreibzugriff nötig: Token eines Admin-Benutzers aus EMS-ESP. Zum Lesen ist bis EMS-ESP 3.9 kein Token nötig. Ab EMS-ESP 3.10 verlangt das Gateway auch zum Lesen einen API-Schlüssel. |
 | Abfrageintervall | Wie oft die Werte gelesen werden, in Sekunden (Standard 30) |
-| Schreibzugriff erlauben | Wird für die schreibenden Funktionen einer späteren Version gespeichert. Diese Version liest nur. |
+| Schreibzugriff erlauben | Standardmäßig aus. Erst wenn Sie ihn einschalten, gibt es die Gas-Freigabe, die Vorlauf-Obergrenze und die Betriebsart als Einstellungen. |
 
 Die Verbindung wird geprüft, bevor der Eintrag gespeichert wird. Adresse,
 Token und Schreibzugriff lassen sich später über **Neu konfigurieren** ändern.
@@ -98,6 +110,85 @@ Die Zähler werden auch gelesen, solange das Gateway nicht erreichbar ist. Ein
 einzelner Zählerstand unter dem vorherigen wird ignoriert. Erst nach drei
 solchen Zählerständen in Folge geht die Integration von einem neuen oder
 zurückgesetzten Zähler aus und zählt von dort weiter.
+
+## Die Therme steuern
+
+Die folgenden Funktionen gibt es nur, wenn **Schreibzugriff erlauben**
+eingeschaltet und ein Zugriffstoken eingetragen ist. Wird der Schreibzugriff
+später ausgeschaltet, verschwinden sie wieder.
+
+### Gas-Freigabe
+
+Der Schalter **Gas-Freigabe** steuert die Einstellung, mit der EMS-ESP den
+Heizbetrieb der Therme ausgeschaltet hält:
+
+- **Ein:** Die Therme ist freigegeben und heizt, wenn der Heizungsregler
+  Wärme anfordert.
+- **Aus:** Die Therme ist für den Heizbetrieb gesperrt.
+
+Damit die Therme nicht taktet, gelten zwei Zeiten, die sich unter
+**Konfigurieren** einstellen lassen:
+
+| Feld | Bedeutung |
+| --- | --- |
+| Mindestlaufzeit nach Freigabe | So lange bleibt die Therme nach einer Freigabe mindestens freigegeben (Standard 120 Minuten) |
+| Mindestsperrzeit nach Sperre | So lange bleibt die Therme nach einer Sperre mindestens gesperrt (Standard 30 Minuten) |
+
+Ein zu frühes Umschalten wird mit einer Meldung abgelehnt, die die Uhrzeit
+nennt, ab der es möglich ist. Der Sensor **Gas-Freigabe schaltbar ab** zeigt
+diese Uhrzeit ebenfalls. Die Zeiten gelten auch dann, wenn die Sperre direkt
+in EMS-ESP geändert wurde, und bleiben über einen Neustart von Home Assistant
+erhalten.
+
+So geht die Integration mit der Therme um:
+
+- Vor jedem Schreiben liest sie die aktuellen Werte. Stimmt der Zustand
+  bereits, schreibt sie nichts.
+- Nach jedem Schreiben liest sie den Wert zurück. Meldet das Gateway
+  weiterhin den alten Wert, erscheint eine Fehlermeldung.
+- Nach einem Neustart von Home Assistant übernimmt sie den Zustand, den das
+  Gateway meldet. Sie setzt nichts von selbst.
+- Ist das Gateway nicht erreichbar, ändert sie nichts. Die Therme regelt dann
+  weiter über den Heizungsregler.
+- Ist in EMS-ESP der Nur-Lesen-Modus aktiv oder das Senden pausiert, schreibt
+  sie nichts und nennt den Grund.
+
+Die Sperre liegt im Gateway. Nach einem Neustart des Gateways gilt dessen
+eigene Einstellung, und die Integration zeigt den Zustand, den das Gateway
+dann meldet.
+
+Der Sensor **Gas-Sperre ohne Wirkung** meldet ein Problem, wenn die Therme
+länger als fünf Minuten gesperrt ist und der Brenner trotzdem für den
+Heizbetrieb läuft.
+
+### Legionellen-Freigabe
+
+Die Aktion **Legionellen-Freigabe starten** (`junkers_ems.legionella_boost`)
+gibt die Therme einmalig für die gewählte Dauer frei. Als Ziel dient der
+Schalter **Gas-Freigabe**. Die Aktion lässt sich in einer Automation
+verwenden, zum Beispiel einmal pro Woche vor der Warmwasser-Desinfektion.
+
+- Die Freigabe funktioniert auch, während die Mindestsperrzeit läuft.
+- War die Therme vorher gesperrt, wird sie nach Ablauf der Dauer wieder
+  gesperrt. War sie bereits freigegeben, bleibt sie freigegeben.
+- Solange die Freigabe läuft, lässt sich die Therme nicht sperren. Ein
+  erneuter Aufruf der Aktion ersetzt die laufende Freigabe durch die neue
+  Dauer.
+- Wird Home Assistant während der Freigabe neu gestartet, bleibt die Therme
+  freigegeben.
+
+### Vorlauf-Obergrenze
+
+Die Einstellung **Vorlauf-Obergrenze** legt die höchste Vorlauftemperatur der
+Therme fest, in ganzen Grad zwischen 30 und 75 °C. Geschrieben wird höchstens
+alle 15 Minuten und nur, wenn sich der Wert um mindestens 1 K ändert. Den
+Vorlauf-Sollwert selbst gibt weiterhin der Heizungsregler vor. Die Integration
+schreibt ihn nie.
+
+### Betriebsart
+
+Die Auswahl **Betriebsart** am Heizungsregler stellt Frostschutz, Sparen,
+Heizen oder Automatik ein.
 
 ## So entstehen die Brenner-Kennzahlen
 

@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
+from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DEVICE_GATEWAY, DOMAIN
-from .coordinator import JunkersEmsCoordinator
+from .coordinator import JunkersEmsConfigEntry, JunkersEmsCoordinator, JunkersEmsData
 from .parsing import get_path, parse_text
 
 
@@ -60,3 +64,26 @@ class JunkersEmsEntity(CoordinatorEntity[JunkersEmsCoordinator]):
         self._device = device
         self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{device}_{key}"
         self._attr_device_info = build_device_info(coordinator, device)
+
+
+@callback
+def async_add_when_reported(
+    entry: JunkersEmsConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    reported: Callable[[JunkersEmsData], bool],
+    create: Callable[[JunkersEmsCoordinator], Entity],
+) -> None:
+    """Add a control as soon as the gateway reports its value."""
+    coordinator = entry.runtime_data
+    done = False
+
+    @callback
+    def _add() -> None:
+        nonlocal done
+        if done or not reported(coordinator.data):
+            return
+        done = True
+        async_add_entities([create(coordinator)])
+
+    _add()
+    entry.async_on_unload(coordinator.async_add_listener(_add))

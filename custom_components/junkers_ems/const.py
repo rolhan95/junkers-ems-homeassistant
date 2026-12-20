@@ -38,3 +38,36 @@ BUSY_RETRIES: Final = 2
 BUSY_RETRY_DELAY: Final = 0.5
 
 STORAGE_VERSION: Final = 1
+
+# --- Writing (only with "allow write access") -------------------------------
+
+# Config entry options, both in minutes
+CONF_MIN_RUNTIME: Final = "min_runtime"
+CONF_MIN_LOCK_TIME: Final = "min_lock_time"
+DEFAULT_MIN_RUNTIME: Final = 120
+DEFAULT_MIN_LOCK_TIME: Final = 30
+MAX_MIN_TIME: Final = 720
+
+# Flow temperature limit (heatingtemp), fixed range in degrees Celsius
+FLOW_LIMIT_MIN: Final = 30
+FLOW_LIMIT_MAX: Final = 75
+# The limit is written at most this often (seconds) and only for a change of
+# at least this many kelvin.
+FLOW_LIMIT_WRITE_INTERVAL: Final = 900
+FLOW_LIMIT_MIN_CHANGE: Final = 1.0
+
+# After a write the value is read back up to this many times.
+READBACK_ATTEMPTS: Final = 4
+READBACK_DELAY: Final = 2.0
+
+# A lock that is on for this long (seconds) while the burner still heats is
+# reported as not effective.
+LOCK_EFFECT_DELAY: Final = 300
+
+SERVICE_LEGIONELLA_BOOST: Final = "legionella_boost"
+ATTR_DURATION: Final = "duration"
+MAX_BOOST_HOURS: Final = 24
+
+# Heating circuit the controller entities belong to
+HEATING_CIRCUIT: Final = "hc1"
+MODE_OPTIONS: Final = ["nofrost", "eco", "heat", "auto"]

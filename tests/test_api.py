@@ -1,4 +1,4 @@
-"""Tests for the read-only API client."""
+"""Tests for the API client."""
 
 from __future__ import annotations
 
@@ -15,13 +15,15 @@ from custom_components.junkers_ems import api
 from custom_components.junkers_ems.api import (
     EmsEspAuthError,
     EmsEspClient,
+    EmsEspCommandError,
     EmsEspConnectionError,
     EmsEspNotFoundError,
     EmsEspResponseError,
+    EmsEspWriteNotAllowedError,
     normalize_host,
 )
 
-from .conftest import BASE, BOILER, HOST, SYSTEM
+from .conftest import BASE, BOILER, HOST, SYSTEM, TOKEN, MockGateway
 
 
 @pytest.mark.parametrize(
@@ -145,12 +147,87 @@ async def test_busy_gateway_gives_up(
     assert len(aioclient_mock.mock_calls) == api.BUSY_RETRIES + 1
 
 
-def test_client_cannot_write() -> None:
-    """This version must not contain any way to write to the gateway."""
+def test_public_api_of_the_client() -> None:
+    """Writing is possible through exactly one method."""
     public = {name for name in dir(EmsEspClient) if not name.startswith("_")}
     assert public == {
         "async_get_device",
         "async_get_device_entities",
         "async_get_system",
+        "async_write",
         "base_url",
     }
+
+
+async def test_client_without_permission_sends_nothing(
+    hass: HomeAssistant, gateway: MockGateway
+) -> None:
+    """Without ``allow_write`` the client refuses before any request."""
+    client = EmsEspClient(async_get_clientsession(hass), HOST, TOKEN)
+    with pytest.raises(EmsEspWriteNotAllowedError):
+        await client.async_write("boiler", "heatingoff", "on")
+    assert gateway.writes == []
+    assert gateway.calls == 0
+
+
+def _writer(hass: HomeAssistant, token: str | None = TOKEN) -> EmsEspClient:
+    return EmsEspClient(async_get_clientsession(hass), HOST, token, allow_write=True)
+
+
+@pytest.mark.writes
+async def test_write_sends_value_and_token(
+    hass: HomeAssistant, gateway: MockGateway
+) -> None:
+    await _writer(hass).async_write("boiler", "heatingoff", "on")
+    await _writer(hass, None).async_write("boiler", "heatingtemp", 60)
+    assert gateway.writes == [
+        ("boiler/heatingoff", "on", f"Bearer {TOKEN}"),
+        ("boiler/heatingtemp", 60, None),
+    ]
+
+
+@pytest.mark.writes
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [
+        (400, EmsEspCommandError),
+        (401, EmsEspAuthError),
+        (404, EmsEspNotFoundError),
+        (500, EmsEspResponseError),
+    ],
+)
+async def test_write_errors(
+    hass: HomeAssistant, gateway: MockGateway, status: int, error: type[Exception]
+) -> None:
+    gateway.write_status = status
+    with pytest.raises(error):
+        await _writer(hass).async_write("boiler", "heatingoff", "on")
+
+
+@pytest.mark.writes
+async def test_write_rejection_carries_the_message_of_the_gateway(
+    hass: HomeAssistant, gateway: MockGateway
+) -> None:
+    gateway.write_status = 400
+    with pytest.raises(EmsEspCommandError, match="heatingoff"):
+        await _writer(hass).async_write("boiler", "heatingoff", "on")
+
+
+@pytest.mark.writes
+async def test_write_without_answer(hass: HomeAssistant, gateway: MockGateway) -> None:
+    gateway.offline = True
+    with pytest.raises(EmsEspConnectionError):
+        await _writer(hass).async_write("boiler", "heatingoff", "on")
+
+
+@pytest.mark.writes
+async def test_write_is_repeated_while_the_gateway_is_busy(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(api, "BUSY_RETRY_DELAY", 0)
+    aioclient_mock.post(f"{BASE}/boiler/heatingoff", status=429)
+    with pytest.raises(EmsEspConnectionError):
+        await _writer(hass).async_write("boiler", "heatingoff", "on")
+    assert len(aioclient_mock.mock_calls) == api.BUSY_RETRIES + 1

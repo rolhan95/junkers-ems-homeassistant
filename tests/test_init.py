@@ -5,7 +5,7 @@ from __future__ import annotations
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.junkers_ems.const import DOMAIN
@@ -39,15 +39,6 @@ async def test_setup_creates_three_devices(
     assert boiler.via_device_id == gateway_device.id
     assert devices["thermostat"].model == "FW200"
     assert devices["thermostat"].via_device_id == gateway_device.id
-
-
-async def test_only_sensor_platforms_and_no_write_entities(
-    hass: HomeAssistant, gateway: MockGateway, mock_entry: MockConfigEntry
-) -> None:
-    await setup_entry(hass, mock_entry)
-    entries = er.async_entries_for_config_entry(er.async_get(hass), mock_entry.entry_id)
-    assert entries
-    assert {entry.domain for entry in entries} == {"sensor", "binary_sensor"}
 
 
 async def test_setup_retries_when_gateway_is_unreachable(

@@ -1,7 +1,8 @@
-"""Read-only client for the EMS-ESP REST API.
+"""Client for the EMS-ESP REST API.
 
-This client only issues GET requests. Writing to the gateway is deliberately
-not implemented in this version of the integration.
+Reading uses GET requests. The only writing request is the POST in
+:meth:`EmsEspClient.async_write`, and that method refuses to send anything
+unless the client was created with ``allow_write=True``.
 """
 
 from __future__ import annotations
@@ -38,6 +39,14 @@ class EmsEspResponseError(EmsEspError):
     """The gateway answered with something that is not valid EMS-ESP data."""
 
 
+class EmsEspCommandError(EmsEspError):
+    """The gateway refused a write command (unknown value, read-only entity)."""
+
+
+class EmsEspWriteNotAllowedError(EmsEspError):
+    """Writing was requested although write access is not allowed."""
+
+
 def normalize_host(value: str) -> str:
     """Reduce user input to ``host`` or ``host:port``.
 
@@ -52,15 +61,21 @@ def normalize_host(value: str) -> str:
 
 
 class EmsEspClient:
-    """Minimal async client for the EMS-ESP REST API (GET only)."""
+    """Minimal async client for the EMS-ESP REST API."""
 
     def __init__(
-        self, session: ClientSession, host: str, token: str | None = None
+        self,
+        session: ClientSession,
+        host: str,
+        token: str | None = None,
+        *,
+        allow_write: bool = False,
     ) -> None:
-        """Initialize the client."""
+        """Initialize the client. Without ``allow_write`` it can only read."""
         self._session = session
         self.host = host
         self._token = token or None
+        self._allow_write = allow_write
         # EMS-ESP answers one GET at a time: never send two at once.
         self._lock = asyncio.Lock()
 
@@ -84,39 +99,72 @@ class EmsEspClient:
         """Return the entity metadata of a device (``/api/<device_type>/entities``)."""
         return await self._async_get(f"{device_type}/entities")
 
+    async def async_write(
+        self, device_type: str, name: str, value: str | float
+    ) -> None:
+        """Set a value of an EMS device (``POST /api/<device_type>/<name>``).
+
+        This is the only place of the integration that writes to the gateway.
+        """
+        if not self._allow_write:
+            raise EmsEspWriteNotAllowedError(
+                f"Write access is not allowed, /api/{device_type}/{name} not sent"
+            )
+        async with self._lock:
+            await self._async_request("POST", f"{device_type}/{name}", {"value": value})
+
     async def _async_get(self, path: str) -> dict[str, Any]:
         """Issue a GET request and return the decoded JSON object."""
         async with self._lock:
-            return await self._async_get_unlocked(path)
+            payload = await self._async_request("GET", path)
 
-    async def _async_get_unlocked(self, path: str) -> dict[str, Any]:
-        """Issue a GET request without waiting for other requests."""
+        # Some builds wrap the object in a single-element list.
+        if isinstance(payload, list) and len(payload) == 1:
+            payload = payload[0]
+        if not isinstance(payload, dict):
+            raise EmsEspResponseError(f"Response of /api/{path} is not a JSON object")
+        return payload
+
+    async def _async_request(
+        self, method: str, path: str, body: dict[str, Any] | None = None
+    ) -> Any:
+        """Send one request and return the decoded answer.
+
+        The caller holds the lock: EMS-ESP answers one request at a time.
+        """
         url = f"{self.base_url}/api/{path}"
         headers = {"Accept": "application/json"}
         if self._token:
             headers["Authorization"] = f"Bearer {self._token}"
+        writing = method != "GET"
 
         attempt = 0
         while True:
+            payload: Any = None
             try:
                 async with asyncio.timeout(REQUEST_TIMEOUT):
-                    response = await self._session.get(url, headers=headers)
+                    if writing:
+                        response = await self._session.post(
+                            url, headers=headers, json=body
+                        )
+                    else:
+                        response = await self._session.get(url, headers=headers)
                     status = response.status
                     if status == 429 and attempt < BUSY_RETRIES:
-                        # EMS-ESP answers one GET at a time.
+                        # The gateway did not process the request: try again.
                         response.release()
                         attempt += 1
                         await asyncio.sleep(BUSY_RETRY_DELAY)
                         continue
-                    if status == 200:
+                    if status in (200, 400):
                         try:
                             payload = await response.json(content_type=None)
                         except ValueError as err:
-                            raise EmsEspResponseError(
-                                f"Response of /api/{path} is not valid JSON"
-                            ) from err
+                            if status == 200 and not writing:
+                                raise EmsEspResponseError(
+                                    f"Response of /api/{path} is not valid JSON"
+                                ) from err
                     else:
-                        payload = None
                         response.release()
             except TimeoutError as err:
                 raise EmsEspConnectionError(
@@ -134,14 +182,11 @@ class EmsEspClient:
             raise EmsEspNotFoundError(f"/api/{path} does not exist on the gateway")
         if status == 429:
             raise EmsEspBusyError(f"Gateway is busy (HTTP 429) on /api/{path}")
+        if status == 400 and writing:
+            message = payload.get("message") if isinstance(payload, dict) else None
+            raise EmsEspCommandError(str(message or "command failed"))
         if status != 200:
             raise EmsEspResponseError(
                 f"Gateway answered /api/{path} with HTTP {status}"
             )
-
-        # Some builds wrap the object in a single-element list.
-        if isinstance(payload, list) and len(payload) == 1:
-            payload = payload[0]
-        if not isinstance(payload, dict):
-            raise EmsEspResponseError(f"Response of /api/{path} is not a JSON object")
         return payload

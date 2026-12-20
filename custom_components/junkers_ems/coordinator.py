@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 import math
 from typing import Any
@@ -19,9 +21,14 @@ from homeassistant.const import (
     UnitOfEnergy,
     UnitOfVolume,
 )
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    HomeAssistantError,
+    ServiceValidationError,
+)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -37,20 +44,36 @@ from .api import (
     EmsEspResponseError,
 )
 from .const import (
+    CONF_ALLOW_WRITE,
     CONF_CALORIFIC_VALUE,
     CONF_GAS_METER,
     CONF_GAS_METER_UNIT,
     CONF_HEAT_PUMP_HEAT,
+    CONF_MIN_LOCK_TIME,
+    CONF_MIN_RUNTIME,
+    DEFAULT_MIN_LOCK_TIME,
+    DEFAULT_MIN_RUNTIME,
     DEFAULT_SCAN_INTERVAL,
     DEVICE_BOILER,
+    DEVICE_THERMOSTAT,
     DOMAIN,
+    FLOW_LIMIT_MAX,
+    FLOW_LIMIT_MIN,
+    FLOW_LIMIT_MIN_CHANGE,
+    FLOW_LIMIT_WRITE_INTERVAL,
     GAS_UNIT_KWH,
     GAS_UNIT_M3,
+    HEATING_CIRCUIT,
+    LOCK_EFFECT_DELAY,
     MAX_BACKOFF_INTERVAL,
+    MODE_OPTIONS,
     POLLED_DEVICE_TYPES,
+    READBACK_ATTEMPTS,
+    READBACK_DELAY,
     STORAGE_VERSION,
 )
-from .parsing import get_path, parse_bool, parse_number
+from .control import ReleaseGuard
+from .parsing import get_path, parse_bool, parse_enum, parse_number
 from .tracking import DAY, HOUR, BurnerStatistics, DailyMeter
 
 try:  # Home Assistant 2026.12 and newer
@@ -71,6 +94,10 @@ GAS_VOLUME_TODAY = "gas_volume_today"
 GAS_ENERGY_TODAY = "gas_energy_today"
 HEAT_PUMP_HEAT_TODAY = "heat_pump_heat_today"
 GAS_SHARE_TODAY = "gas_share_today"
+GAS_RELEASE_CHANGEABLE_FROM = "gas_release_changeable_from"
+GAS_LOCK_INEFFECTIVE = "gas_lock_ineffective"
+
+type DerivedValue = float | int | bool | datetime | None
 
 type JunkersEmsConfigEntry = ConfigEntry[JunkersEmsCoordinator]
 
@@ -81,7 +108,25 @@ class JunkersEmsData:
 
     system: dict[str, Any]
     devices: dict[str, dict[str, Any] | None]
-    derived: dict[str, float | int | None] = field(default_factory=dict)
+    derived: dict[str, DerivedValue] = field(default_factory=dict)
+
+    @property
+    def gas_locked(self) -> bool | None:
+        """Return True if the gateway keeps the heating off (gas lock)."""
+        return parse_bool(get_path(self.devices.get(DEVICE_BOILER), "heatingoff"))
+
+    @property
+    def flow_limit(self) -> float | int | None:
+        """Return the flow temperature limit of the boiler."""
+        return parse_number(get_path(self.devices.get(DEVICE_BOILER), "heatingtemp"))
+
+    @property
+    def thermostat_mode(self) -> str | None:
+        """Return the operating mode of the heating circuit."""
+        return parse_enum(
+            get_path(self.devices.get(DEVICE_THERMOSTAT), f"{HEATING_CIRCUIT}.mode"),
+            MODE_OPTIONS,
+        )
 
     def device_info(self, device_type: str) -> dict[str, Any] | None:
         """Return the entry of ``/api/system`` describing an EMS device."""
@@ -116,10 +161,13 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
             name=f"{DOMAIN} {entry.data[CONF_HOST]}",
             update_interval=self._base_interval,
         )
+        # Without the permission the client cannot send a writing request.
+        self.allow_write = bool(entry.data.get(CONF_ALLOW_WRITE, False))
         self.client = EmsEspClient(
             async_get_clientsession(hass),
             entry.data[CONF_HOST],
             entry.data.get(CONF_TOKEN),
+            allow_write=self.allow_write,
         )
         self.failures = 0
         self.gateway_device_id: str | None = None
@@ -130,8 +178,19 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
         gas_unit = entry.options.get(CONF_GAS_METER_UNIT, GAS_UNIT_M3)
         self.gas_meter = DailyMeter(f"{gas_entity}|{gas_unit}" if gas_entity else None)
         self.heat_pump_meter = DailyMeter(entry.options.get(CONF_HEAT_PUMP_HEAT))
-        self._meter_values: dict[str, float | int | None] = {}
+        self._meter_values: dict[str, DerivedValue] = {}
         self._save_pending = False
+
+        # Control of the boiler (only used with write access)
+        self.release_guard = ReleaseGuard(
+            entry.options.get(CONF_MIN_RUNTIME, DEFAULT_MIN_RUNTIME) * 60,
+            entry.options.get(CONF_MIN_LOCK_TIME, DEFAULT_MIN_LOCK_TIME) * 60,
+        )
+        self.boost_until: datetime | None = None
+        self._boost_relock = False
+        self._boost_unsub: CALLBACK_TYPE | None = None
+        self._flow_limit_written_at: float | None = None
+        self._write_lock = asyncio.Lock()
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}"
         )
@@ -143,6 +202,14 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
             self.burner.restore(stored.get("burner"))
             self.gas_meter.restore(stored.get("gas_meter"))
             self.heat_pump_meter.restore(stored.get("heat_pump_meter"))
+            control = stored.get("control")
+            if isinstance(control, dict):
+                self.release_guard.restore(control.get("release"))
+                written_at = control.get("flow_limit_written_at")
+                if isinstance(written_at, (int, float)) and not isinstance(
+                    written_at, bool
+                ):
+                    self._flow_limit_written_at = float(written_at)
 
     def _storage_data(self) -> dict[str, Any]:
         """Return the data to persist."""
@@ -151,6 +218,10 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
             "burner": self.burner.as_dict(),
             "gas_meter": self.gas_meter.as_dict(),
             "heat_pump_meter": self.heat_pump_meter.as_dict(),
+            "control": {
+                "release": self.release_guard.as_dict(),
+                "flow_limit_written_at": self._flow_limit_written_at,
+            },
         }
 
     async def async_save(self) -> None:
@@ -248,7 +319,7 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
             )
         )
 
-    def _derive(self, data: JunkersEmsData) -> dict[str, float | int | None]:
+    def _derive(self, data: JunkersEmsData) -> dict[str, DerivedValue]:
         """Update the burner history and compute the derived values."""
         now = dt_util.utcnow()
         ts = now.timestamp()
@@ -260,7 +331,7 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
         if self.burner.update(ts, starts, work_min):
             self._schedule_save()
 
-        derived: dict[str, float | int | None] = {
+        derived: dict[str, DerivedValue] = {
             STARTS_LAST_HOUR: None,
             STARTS_TODAY: None,
             RUNTIME_PER_START_24H: None,
@@ -273,13 +344,53 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
             if work_min is not None and starts > 0:
                 derived[RUNTIME_PER_START_TOTAL] = work_min / starts
 
+        # The gas lock is taken over as read: nothing is written here.
+        if self.release_guard.observe(ts, data.gas_locked):
+            self._schedule_save()
+        if self.allow_write:
+            derived[GAS_RELEASE_CHANGEABLE_FROM] = self._changeable_from(ts)
+            derived[GAS_LOCK_INEFFECTIVE] = self._lock_ineffective(ts, boiler)
+
         return derived | self._meter_values
 
-    def _update_meters(self) -> dict[str, float | int | None]:
+    def _changeable_from(self, ts: float) -> datetime | None:
+        """Return from when the gas release can be switched again."""
+        locked = self.release_guard.locked
+        if locked is None:
+            return None
+        until = self.release_guard.blocked_until(ts, lock=not locked)
+        if not locked and self.boost_until is not None:
+            until = max(until or 0.0, self.boost_until.timestamp())
+        if until is None or until <= ts:
+            return None
+        return dt_util.utc_from_timestamp(until)
+
+    def _lock_ineffective(
+        self, ts: float, boiler: dict[str, Any] | None
+    ) -> bool | None:
+        """Return True if the boiler keeps heating although it is locked.
+
+        EMS-ESP reports the lock as on even if it cannot send it to the
+        boiler, so the reported lock alone does not prove anything.
+        """
+        locked = self.release_guard.locked
+        heating = parse_bool(get_path(boiler, "heatingactive"))
+        burner = parse_bool(get_path(boiler, "burngas"))
+        if locked is None or heating is None or burner is None:
+            return None
+        if not locked:
+            return False
+        since = self.release_guard.in_state_for(ts)
+        if since is None or since < LOCK_EFFECT_DELAY:
+            return False
+        hot_water = parse_bool(get_path(boiler, "tapwateractive")) is True
+        return heating and burner and not hot_water
+
+    def _update_meters(self) -> dict[str, DerivedValue]:
         """Read the configured meters and compute today's consumption."""
         options = self.config_entry.options
         today = dt_util.now().date()
-        derived: dict[str, float | int | None] = {}
+        derived: dict[str, DerivedValue] = {}
         changed = False
 
         gas_energy: float | None = None
@@ -334,3 +445,200 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
         elif unit in VolumeConverter.VALID_UNITS and unit != UnitOfVolume.CUBIC_METERS:
             value = VolumeConverter.convert(value, unit, UnitOfVolume.CUBIC_METERS)
         return value
+
+    # --- Writing ------------------------------------------------------------
+    #
+    # Everything below needs "allow write access". Nothing here runs on its
+    # own after a start: a write only happens when a person or an automation
+    # asks for it, and the end of a legionella release that was started in
+    # this run.
+
+    def _error(
+        self, key: str, *, validation: bool = False, **placeholders: str
+    ) -> HomeAssistantError:
+        """Build a translated error."""
+        cls = ServiceValidationError if validation else HomeAssistantError
+        return cls(
+            translation_domain=DOMAIN,
+            translation_key=key,
+            translation_placeholders=placeholders or None,
+        )
+
+    @staticmethod
+    def _clock(ts: float) -> str:
+        """Format a point in time for an error message (local time)."""
+        return dt_util.as_local(dt_util.utc_from_timestamp(ts)).strftime("%H:%M")
+
+    async def _async_fresh_data(self) -> JunkersEmsData:
+        """Read the values again and return them, or say why nothing is written.
+
+        Every decision about a write is based on what the gateway reports
+        right now, not on the last regular poll.
+        """
+        if not self.allow_write:
+            raise self._error("write_not_allowed")
+        await self.async_refresh()
+        if not self.last_update_success or self.data is None:
+            # Connection lost: change nothing, the controller keeps regulating.
+            raise self._error("gateway_unavailable")
+        system = self.data.system
+        if parse_bool(get_path(system, "settings.readonlyMode")) is True:
+            raise self._error("gateway_readonly")
+        if parse_bool(get_path(system, "system.txpause")) is True:
+            raise self._error("gateway_tx_paused")
+        return self.data
+
+    async def _async_send(self, device: str, name: str, value: str | float) -> None:
+        """Send one value to the gateway."""
+        try:
+            await self.client.async_write(device, name, value)
+        except EmsEspAuthError as err:
+            self.config_entry.async_start_reauth(self.hass)
+            raise self._error("write_auth_failed") from err
+        except EmsEspConnectionError as err:
+            raise self._error("write_failed", error=str(err)) from err
+        except EmsEspError as err:
+            raise self._error("write_rejected", error=str(err)) from err
+
+    async def _async_read_back(self, check: Callable[[JunkersEmsData], bool]) -> None:
+        """Read the values again until the gateway reports what was written."""
+        for attempt in range(READBACK_ATTEMPTS):
+            if attempt:
+                await asyncio.sleep(READBACK_DELAY)
+            await self.async_refresh()
+            if self.last_update_success and check(self.data):
+                return
+        raise self._error("readback_mismatch")
+
+    async def async_set_gas_lock(self, locked: bool) -> None:
+        """Lock or release the boiler (``heatingoff``), minimum times apply."""
+        async with self._write_lock:
+            data = await self._async_fresh_data()
+            current = data.gas_locked
+            if current is None:
+                raise self._error("value_unknown")
+            if current is locked:
+                return
+            ts = dt_util.utcnow().timestamp()
+            if locked and self.boost_until is not None:
+                until = self.boost_until.timestamp()
+                if until > ts:
+                    raise self._error(
+                        "boost_active", validation=True, time=self._clock(until)
+                    )
+            if until := self.release_guard.blocked_until(ts, lock=locked):
+                raise self._error(
+                    "min_runtime_active" if locked else "min_lock_time_active",
+                    validation=True,
+                    time=self._clock(until),
+                )
+            await self._async_write_gas_lock(locked)
+
+    async def _async_write_gas_lock(self, locked: bool) -> None:
+        """Send the lock, read it back and remember when it changed."""
+        await self._async_send(DEVICE_BOILER, "heatingoff", "on" if locked else "off")
+        await self._async_read_back(lambda new: new.gas_locked is locked)
+        # Keep the time of the change even if Home Assistant stops soon.
+        await self.async_save()
+
+    async def async_set_flow_limit(self, value: float) -> None:
+        """Set the flow temperature limit of the boiler (``heatingtemp``)."""
+        target = round(value)
+        if not FLOW_LIMIT_MIN <= target <= FLOW_LIMIT_MAX:
+            raise self._error("flow_limit_out_of_range", validation=True)
+        async with self._write_lock:
+            data = await self._async_fresh_data()
+            current = data.flow_limit
+            if current is None or data.fahrenheit:
+                raise self._error("value_unknown")
+            if abs(target - current) < FLOW_LIMIT_MIN_CHANGE:
+                return
+            ts = dt_util.utcnow().timestamp()
+            written_at = self._flow_limit_written_at
+            if (
+                written_at is not None
+                and 0 <= ts - written_at < FLOW_LIMIT_WRITE_INTERVAL
+            ):
+                raise self._error(
+                    "flow_limit_too_soon",
+                    validation=True,
+                    time=self._clock(written_at + FLOW_LIMIT_WRITE_INTERVAL),
+                )
+            await self._async_send(DEVICE_BOILER, "heatingtemp", target)
+            self._flow_limit_written_at = ts
+            await self.async_save()
+            await self._async_read_back(lambda new: new.flow_limit == target)
+
+    async def async_set_thermostat_mode(self, mode: str) -> None:
+        """Set the operating mode of the heating circuit."""
+        if mode not in MODE_OPTIONS:
+            raise self._error("value_unknown", validation=True)
+        async with self._write_lock:
+            data = await self._async_fresh_data()
+            if data.thermostat_mode == mode:
+                return
+            await self._async_send(DEVICE_THERMOSTAT, f"{HEATING_CIRCUIT}/mode", mode)
+            await self._async_read_back(lambda new: new.thermostat_mode == mode)
+
+    async def async_legionella_boost(self, duration: timedelta) -> None:
+        """Release the boiler once for ``duration``.
+
+        The minimum lock time does not apply: the release is limited in time
+        by itself. If the boiler was locked, it is locked again afterwards. A
+        boiler that was already released only stays protected against locking
+        until then.
+        """
+        async with self._write_lock:
+            data = await self._async_fresh_data()
+            was_locked = data.gas_locked
+            if was_locked is None:
+                raise self._error("value_unknown")
+            if was_locked:
+                await self._async_write_gas_lock(False)
+
+            relock = was_locked or (self.boost_until is not None and self._boost_relock)
+            self.async_cancel_boost()
+            self._boost_relock = relock
+            self.boost_until = dt_util.utcnow() + duration
+            self._boost_unsub = async_call_later(
+                self.hass, duration, self._async_boost_finished
+            )
+            self._async_update_changeable_from()
+
+    @callback
+    def async_cancel_boost(self) -> None:
+        """Forget a running legionella release without writing anything."""
+        if self._boost_unsub is not None:
+            self._boost_unsub()
+        self._boost_unsub = None
+        self.boost_until = None
+        self._boost_relock = False
+
+    async def _async_boost_finished(self, _: datetime) -> None:
+        """Lock the boiler again when the legionella release ends."""
+        relock = self._boost_relock
+        self._boost_unsub = None
+        self.boost_until = None
+        self._boost_relock = False
+        if relock:
+            try:
+                async with self._write_lock:
+                    data = await self._async_fresh_data()
+                    # Only if it is still released: nothing is forced.
+                    if data.gas_locked is False:
+                        await self._async_write_gas_lock(True)
+            except HomeAssistantError as err:
+                _LOGGER.warning(
+                    "The boiler was not locked again after the legionella release: %s",
+                    err,
+                )
+        self._async_update_changeable_from()
+
+    @callback
+    def _async_update_changeable_from(self) -> None:
+        """Show at once from when the gas release can be switched again."""
+        if self.data is None:
+            return
+        ts = dt_util.utcnow().timestamp()
+        self.data.derived[GAS_RELEASE_CHANGEABLE_FROM] = self._changeable_from(ts)
+        self.async_update_listeners()

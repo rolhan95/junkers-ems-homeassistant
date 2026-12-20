@@ -52,15 +52,20 @@ from .const import (
     CONF_GAS_METER,
     CONF_GAS_METER_UNIT,
     CONF_HEAT_PUMP_HEAT,
+    CONF_MIN_LOCK_TIME,
+    CONF_MIN_RUNTIME,
+    DEFAULT_MIN_LOCK_TIME,
+    DEFAULT_MIN_RUNTIME,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     GAS_UNIT_KWH,
     GAS_UNIT_M3,
+    MAX_MIN_TIME,
     MAX_SCAN_INTERVAL,
     MIN_SCAN_INTERVAL,
 )
 from .coordinator import JunkersEmsConfigEntry
-from .parsing import get_path, parse_text
+from .parsing import get_path, parse_bool, parse_text
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -126,7 +131,36 @@ OPTIONS_SCHEMA = vol.Schema(
     }
 )
 
+_MINUTES_SELECTOR = NumberSelector(
+    NumberSelectorConfig(
+        min=0,
+        max=MAX_MIN_TIME,
+        step=1,
+        unit_of_measurement=UnitOfTime.MINUTES,
+        mode=NumberSelectorMode.BOX,
+    )
+)
+
+# Only shown while write access is allowed
+CONTROL_OPTIONS_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_MIN_RUNTIME, default=DEFAULT_MIN_RUNTIME): _MINUTES_SELECTOR,
+        vol.Required(
+            CONF_MIN_LOCK_TIME, default=DEFAULT_MIN_LOCK_TIME
+        ): _MINUTES_SELECTOR,
+    }
+)
+
 _VOLUME_UNITS = {str(unit) for unit in UnitOfVolume}
+
+
+def _token_missing(
+    system: Mapping[str, Any], allow_write: bool, token: str | None
+) -> bool:
+    """Return True if writing was asked for but the gateway needs a token."""
+    if not allow_write or token:
+        return False
+    return parse_bool(get_path(system, "settings.noTokenApi")) is not True
 
 
 def _gateway_hostname(system: Mapping[str, Any]) -> str | None:
@@ -180,6 +214,8 @@ class JunkersEmsConfigFlow(ConfigFlow, domain=DOMAIN):
             system, error = await self._async_probe(host, token)
             if error or system is None:
                 errors["base"] = error or "unknown"
+            elif _token_missing(system, user_input[CONF_ALLOW_WRITE], token):
+                errors[CONF_TOKEN] = "token_required"
             else:
                 if hostname := _gateway_hostname(system):
                     await self.async_set_unique_id(hostname, raise_on_progress=False)
@@ -267,6 +303,8 @@ class JunkersEmsConfigFlow(ConfigFlow, domain=DOMAIN):
             system, error = await self._async_probe(host, token)
             if error or system is None:
                 errors["base"] = error or "unknown"
+            elif _token_missing(system, user_input[CONF_ALLOW_WRITE], token):
+                errors[CONF_TOKEN] = "token_required"
             else:
                 unique_id = _gateway_hostname(system) or entry.unique_id
                 for other in self._async_current_entries(include_ignore=False):
@@ -298,18 +336,31 @@ class JunkersEmsConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class JunkersEmsOptionsFlow(OptionsFlowWithReload):
-    """Polling interval and the optional meters."""
+    """Polling interval, the optional meters and the minimum times."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage the options."""
+        # The minimum times only matter (and only show) with write access.
+        allow_write = bool(self.config_entry.data.get(CONF_ALLOW_WRITE, False))
+        schema = (
+            OPTIONS_SCHEMA.extend(CONTROL_OPTIONS_SCHEMA.schema)
+            if allow_write
+            else OPTIONS_SCHEMA
+        )
         errors: dict[str, str] = {}
         if user_input is not None:
             options: dict[str, Any] = {
                 CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL]),
                 CONF_GAS_METER_UNIT: user_input[CONF_GAS_METER_UNIT],
             }
+            for key in (CONF_MIN_RUNTIME, CONF_MIN_LOCK_TIME):
+                # Keep the stored times while they are not shown.
+                if key in user_input:
+                    options[key] = int(user_input[key])
+                elif key in self.config_entry.options:
+                    options[key] = self.config_entry.options[key]
             for key in (CONF_GAS_METER, CONF_CALORIFIC_VALUE, CONF_HEAT_PUMP_HEAT):
                 if user_input.get(key):
                     options[key] = user_input[key]
@@ -321,7 +372,7 @@ class JunkersEmsOptionsFlow(OptionsFlowWithReload):
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(
-                OPTIONS_SCHEMA, user_input or self.config_entry.options
+                schema, user_input or self.config_entry.options
             ),
             errors=errors,
         )

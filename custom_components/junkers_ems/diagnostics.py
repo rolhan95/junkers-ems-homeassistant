@@ -85,4 +85,11 @@ async def async_get_config_entry_diagnostics(
             "devices": devices,
         },
         "derived": dict(coordinator.data.derived) if coordinator.data else None,
+        "control": {
+            "allow_write": coordinator.allow_write,
+            "gas_lock": coordinator.release_guard.as_dict(),
+            "legionella_release_until": (
+                coordinator.boost_until.isoformat() if coordinator.boost_until else None
+            ),
+        },
     }

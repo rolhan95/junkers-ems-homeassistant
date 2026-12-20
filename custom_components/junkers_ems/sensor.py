@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
@@ -37,9 +38,11 @@ from .const import (
     DOMAIN,
     GAS_UNIT_KWH,
     GAS_UNIT_M3,
+    MODE_OPTIONS,
 )
 from .coordinator import (
     GAS_ENERGY_TODAY,
+    GAS_RELEASE_CHANGEABLE_FROM,
     GAS_SHARE_TODAY,
     GAS_VOLUME_TODAY,
     HEAT_PUMP_HEAT_TODAY,
@@ -56,7 +59,6 @@ from .parsing import get_path, parse_enum, parse_number, parse_text
 
 PARALLEL_UPDATES = 0
 
-MODE_OPTIONS = ["nofrost", "eco", "heat", "auto"]
 MODE_TYPE_OPTIONS = ["nofrost", "eco", "heat"]
 
 
@@ -373,6 +375,15 @@ GAS_SHARE_SENSOR = DerivedSensorDescription(
     suggested_display_precision=0,
 )
 
+# Only with write access: from when the gas release can be switched again.
+CONTROL_SENSORS: tuple[DerivedSensorDescription, ...] = (
+    DerivedSensorDescription(
+        key=GAS_RELEASE_CHANGEABLE_FROM,
+        translation_key=GAS_RELEASE_CHANGEABLE_FROM,
+        device_class=SensorDeviceClass.TIMESTAMP,
+    ),
+)
+
 METER_SENSORS = (
     GAS_VOLUME_SENSOR,
     GAS_ENERGY_SENSOR,
@@ -441,6 +452,16 @@ async def async_setup_entry(
                 DerivedSensor(coordinator, description)
                 for description in BURNER_SENSORS
             )
+        if (
+            coordinator.allow_write
+            and "control" not in added
+            and data.gas_locked is not None
+        ):
+            added.add("control")
+            entities.extend(
+                DerivedSensor(coordinator, description)
+                for description in CONTROL_SENSORS
+            )
         if entities:
             async_add_entities(entities)
 
@@ -504,6 +525,6 @@ class DerivedSensor(JunkersEmsEntity, SensorEntity):
         self.entity_description = description
 
     @property
-    def native_value(self) -> float | int | None:
+    def native_value(self) -> float | int | datetime | None:
         """Return the computed value, unknown while it cannot be computed."""
         return self.coordinator.data.derived.get(self.entity_description.key)
