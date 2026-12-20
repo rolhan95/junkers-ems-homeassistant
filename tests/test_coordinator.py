@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 
 from freezegun.api import FrozenDateTimeFactory
-from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import (
+    EVENT_HOMEASSISTANT_STOP,
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 import pytest
@@ -13,10 +20,13 @@ from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_time_changed,
 )
+from pytest_homeassistant_custom_component.test_util.aiohttp import (
+    AiohttpClientMockResponse,
+)
 
 from custom_components.junkers_ems.const import DOMAIN, MAX_BACKOFF_INTERVAL
 
-from .conftest import MockGateway, entity_id, setup_entry
+from .conftest import BASE, MockGateway, entity_id, setup_entry
 
 
 async def _tick(
@@ -24,7 +34,8 @@ async def _tick(
 ) -> None:
     freezer.tick(timedelta(seconds=seconds))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    # The scheduled refresh runs as a background task.
+    await hass.async_block_till_done(wait_background_tasks=True)
 
 
 async def test_values_are_read(
@@ -230,3 +241,110 @@ async def test_device_missing_on_the_bus(
     gateway.apply()
     await _tick(hass, freezer, 31)
     assert mock_entry.runtime_data.last_update_success
+
+
+async def test_one_device_without_answer_does_not_hide_the_other(
+    hass: HomeAssistant,
+    gateway: MockGateway,
+    mock_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await setup_entry(hass, mock_entry)
+    flow = entity_id(hass, mock_entry, "sensor", "boiler", "curflowtemp")
+    mode = entity_id(hass, mock_entry, "sensor", "thermostat", "hc1_mode")
+
+    gateway.apply()
+    gateway._mock.clear_requests()
+    gateway._mock.get(f"{BASE}/system", json=gateway.system)
+    gateway._mock.get(f"{BASE}/boiler", json=gateway.boiler)
+    gateway._mock.get(f"{BASE}/thermostat", exc=TimeoutError())
+    await _tick(hass, freezer, 31)
+
+    assert hass.states.get(flow).state == "52.3"
+    assert hass.states.get(mode).state == STATE_UNAVAILABLE
+    coordinator = mock_entry.runtime_data
+    assert coordinator.last_update_success
+    assert coordinator.update_interval == timedelta(seconds=30)
+
+
+async def test_busy_gateway_does_not_slow_down_polling(
+    hass: HomeAssistant,
+    gateway: MockGateway,
+    mock_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("custom_components.junkers_ems.api.BUSY_RETRY_DELAY", 0)
+    await setup_entry(hass, mock_entry)
+    coordinator = mock_entry.runtime_data
+
+    gateway.status = 429
+    gateway.apply()
+    await _tick(hass, freezer, 31)
+    assert not coordinator.last_update_success
+    assert coordinator.failures == 0
+    assert coordinator.update_interval == timedelta(seconds=30)
+
+    gateway.status = 200
+    gateway.apply()
+    await _tick(hass, freezer, 31)
+    assert coordinator.last_update_success
+
+
+async def test_requests_never_overlap(
+    hass: HomeAssistant, gateway: MockGateway, mock_entry: MockConfigEntry
+) -> None:
+    """Diagnostics and polling share the client and wait for each other."""
+    await setup_entry(hass, mock_entry)
+    client = mock_entry.runtime_data.client
+    running = 0
+    most = 0
+
+    async def _slow(method, url, data):
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        running -= 1
+        return AiohttpClientMockResponse(method, url, json=gateway.boiler)
+
+    gateway._mock.clear_requests()
+    gateway._mock.get(f"{BASE}/boiler", side_effect=_slow)
+    await asyncio.gather(*(client.async_get_device("boiler") for _ in range(5)))
+    assert most == 1
+
+
+async def test_history_is_saved_while_the_burner_keeps_running(
+    hass: HomeAssistant,
+    gateway: MockGateway,
+    mock_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict,
+) -> None:
+    """A change every minute must not push the save back forever."""
+    await setup_entry(hass, mock_entry)
+    key = f"{DOMAIN}.{mock_entry.entry_id}"
+
+    for _ in range(14):
+        gateway.boiler["burnworkmin"] += 1
+        gateway.apply()
+        await _tick(hass, freezer, 31)
+
+    saved = hass_storage[key]["data"]["burner"]["samples"]
+    assert saved[-1][2] > 456789
+
+
+async def test_history_is_saved_when_home_assistant_stops(
+    hass: HomeAssistant,
+    gateway: MockGateway,
+    mock_entry: MockConfigEntry,
+    hass_storage: dict,
+) -> None:
+    await setup_entry(hass, mock_entry)
+    key = f"{DOMAIN}.{mock_entry.entry_id}"
+    hass_storage.pop(key, None)
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    assert hass_storage[key]["data"]["burner"]["last_seen"] is not None

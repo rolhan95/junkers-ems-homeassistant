@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import timedelta
 import logging
+import math
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -16,6 +17,7 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     UnitOfEnergy,
+    UnitOfVolume,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
@@ -23,10 +25,11 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
-from homeassistant.util.unit_conversion import EnergyConverter
+from homeassistant.util.unit_conversion import EnergyConverter, VolumeConverter
 
 from .api import (
     EmsEspAuthError,
+    EmsEspBusyError,
     EmsEspClient,
     EmsEspConnectionError,
     EmsEspError,
@@ -121,8 +124,14 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
         self.failures = 0
         self.gateway_device_id: str | None = None
         self.burner = BurnerStatistics()
-        self.gas_meter = DailyMeter()
-        self.heat_pump_meter = DailyMeter()
+        # The stored state of a meter is only taken over for the same sensor
+        # and unit, so changing the options starts a meter from scratch.
+        gas_entity = entry.options.get(CONF_GAS_METER)
+        gas_unit = entry.options.get(CONF_GAS_METER_UNIT, GAS_UNIT_M3)
+        self.gas_meter = DailyMeter(f"{gas_entity}|{gas_unit}" if gas_entity else None)
+        self.heat_pump_meter = DailyMeter(entry.options.get(CONF_HEAT_PUMP_HEAT))
+        self._meter_values: dict[str, float | int | None] = {}
+        self._save_pending = False
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}"
         )
@@ -137,6 +146,7 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
 
     def _storage_data(self) -> dict[str, Any]:
         """Return the data to persist."""
+        self._save_pending = False
         return {
             "burner": self.burner.as_dict(),
             "gas_meter": self.gas_meter.as_dict(),
@@ -147,12 +157,27 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
         """Persist the history now (used when the entry is unloaded)."""
         await self._store.async_save(self._storage_data())
 
+    def _schedule_save(self) -> None:
+        """Persist the history soon.
+
+        A pending save is not pushed back by further changes, otherwise a
+        burner that runs for hours would never be written.
+        """
+        if self._save_pending:
+            return
+        self._save_pending = True
+        self._store.async_delay_save(self._storage_data, SAVE_DELAY)
+
     async def _async_update_data(self) -> JunkersEmsData:
         """Read system, boiler and thermostat one after the other.
 
         EMS-ESP answers only one GET at a time, so the requests must not run
         in parallel.
         """
+        # The meters belong to other integrations: keep counting them even
+        # while the gateway does not answer.
+        self._meter_values = self._update_meters()
+
         try:
             system = await self.client.async_get_system()
             present = {
@@ -169,12 +194,25 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
                     devices[device_type] = await self.client.async_get_device(
                         device_type
                     )
-                except (EmsEspNotFoundError, EmsEspResponseError) as err:
+                except (
+                    EmsEspNotFoundError,
+                    EmsEspResponseError,
+                    EmsEspConnectionError,
+                ) as err:
+                    # One device without an answer must not hide the others.
+                    # If the gateway is gone, the next poll fails at /api/system.
                     _LOGGER.debug("No data for %s: %s", device_type, err)
                     devices[device_type] = None
         except EmsEspAuthError as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="auth_failed"
+            ) from err
+        except EmsEspBusyError as err:
+            # The gateway is there, it is just answering someone else.
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="cannot_connect",
+                translation_placeholders={"error": str(err)},
             ) from err
         except EmsEspConnectionError as err:
             self._back_off()
@@ -211,18 +249,16 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
         )
 
     def _derive(self, data: JunkersEmsData) -> dict[str, float | int | None]:
-        """Update the trackers and compute the derived values."""
+        """Update the burner history and compute the derived values."""
         now = dt_util.utcnow()
         ts = now.timestamp()
-        local_now = dt_util.as_local(now)
-        today = local_now.date()
-        day_start = dt_util.start_of_local_day(local_now).timestamp()
+        day_start = dt_util.start_of_local_day(dt_util.as_local(now)).timestamp()
         boiler = data.devices.get(DEVICE_BOILER)
-        options = self.config_entry.options
 
         starts = parse_number(get_path(boiler, "burnstarts"))
         work_min = parse_number(get_path(boiler, "burnworkmin"))
-        changed = self.burner.update(ts, starts, work_min)
+        if self.burner.update(ts, starts, work_min):
+            self._schedule_save()
 
         derived: dict[str, float | int | None] = {
             STARTS_LAST_HOUR: None,
@@ -236,6 +272,15 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
             derived[RUNTIME_PER_START_24H] = self.burner.mean_runtime_since(ts - DAY)
             if work_min is not None and starts > 0:
                 derived[RUNTIME_PER_START_TOTAL] = work_min / starts
+
+        return derived | self._meter_values
+
+    def _update_meters(self) -> dict[str, float | int | None]:
+        """Read the configured meters and compute today's consumption."""
+        options = self.config_entry.options
+        today = dt_util.now().date()
+        derived: dict[str, float | int | None] = {}
+        changed = False
 
         gas_energy: float | None = None
         if gas_entity := options.get(CONF_GAS_METER):
@@ -263,11 +308,11 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
             derived[GAS_SHARE_TODAY] = share
 
         if changed:
-            self._store.async_delay_save(self._storage_data, SAVE_DELAY)
+            self._schedule_save()
         return derived
 
     def _read_meter(self, entity_id: str, *, energy: bool) -> float | None:
-        """Return the numeric state of a meter entity, energy always in kWh."""
+        """Return the reading of a meter entity in kWh or in cubic metres."""
         state = self.hass.states.get(entity_id)
         if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             return None
@@ -275,8 +320,10 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
             value = float(state.state)
         except ValueError:
             return None
+        if not math.isfinite(value):
+            return None
+        unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
         if energy:
-            unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
             if (
                 unit in EnergyConverter.VALID_UNITS
                 and unit != UnitOfEnergy.KILO_WATT_HOUR
@@ -284,4 +331,6 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
                 value = EnergyConverter.convert(
                     value, unit, UnitOfEnergy.KILO_WATT_HOUR
                 )
+        elif unit in VolumeConverter.VALID_UNITS and unit != UnitOfVolume.CUBIC_METERS:
+            value = VolumeConverter.convert(value, unit, UnitOfVolume.CUBIC_METERS)
         return value

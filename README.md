@@ -89,6 +89,11 @@ The gas share is calculated per day:
 gas share = gas energy / (gas energy + heat of the heat pump)
 ```
 
+The meters are read even while the gateway cannot be reached. A single
+reading below the previous one is ignored. Only after three such readings in a
+row the integration assumes a new or reset meter and goes on counting from
+there.
+
 ## How the burner figures are calculated
 
 The integration stores the burner start counter and the burner runtime of the
@@ -100,7 +105,10 @@ boiler whenever they change. From this history it derives:
 - **Mean burner runtime per start:** burner minutes divided by burner starts
   over the last 24 hours
 
-The history is kept across restarts of Home Assistant.
+The history is kept across restarts of Home Assistant. If the boiler could
+not be read for more than 15 minutes and burner starts happened in that time,
+the figures whose period begins in that gap are shown as unknown, because the
+moment of these starts is not known.
 
 ## Notes
 

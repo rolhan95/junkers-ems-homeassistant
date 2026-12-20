@@ -15,15 +15,27 @@ HOUR = 3600.0
 DAY = 24 * HOUR
 # Samples are kept a little longer than the largest window.
 RETENTION = 25 * HOUR
+# A counter change that was noticed after a longer time without observation
+# cannot be placed in time: windows that start inside such a gap are unknown.
+MAX_GAP = 900.0
+# A meter reading below the previous one is only taken as a new meter (or a
+# reset) after it was seen this many times in a row. A single low reading is
+# usually a source that just restarted.
+LOW_READINGS_TO_ACCEPT = 3
 
 
 @dataclass(slots=True)
 class BurnerSample:
-    """Counter readings of the boiler at a point in time."""
+    """Counter readings of the boiler at a point in time.
+
+    ``known_since`` is the time of the observation before this one: between
+    ``known_since`` and ``ts`` the counters changed at an unknown moment.
+    """
 
     ts: float
     starts: int
     work_min: int | None
+    known_since: float
 
 
 class BurnerStatistics:
@@ -37,6 +49,7 @@ class BurnerStatistics:
     def __init__(self) -> None:
         """Initialize without history."""
         self._samples: deque[BurnerSample] = deque()
+        self._last_seen: float | None = None
 
     def update(self, ts: float, starts: float | None, work_min: float | None) -> bool:
         """Feed the current counters. Returns True if the history changed."""
@@ -56,14 +69,17 @@ class BurnerStatistics:
             if counter_reset or ts < last.ts:
                 # Counter was reset or the clock jumped back: start over.
                 self._samples.clear()
+                self._last_seen = None
                 changed = True
 
         if not self._samples or (
             self._samples[-1].starts != starts_i or self._samples[-1].work_min != work_i
         ):
-            self._samples.append(BurnerSample(ts, starts_i, work_i))
+            known_since = ts if self._last_seen is None else min(self._last_seen, ts)
+            self._samples.append(BurnerSample(ts, starts_i, work_i, known_since))
             changed = True
 
+        self._last_seen = ts
         return self._prune(ts) or changed
 
     def _prune(self, ts: float) -> bool:
@@ -79,15 +95,26 @@ class BurnerStatistics:
         """Return the counters as they were at ``boundary``.
 
         This is the newest sample at or before the boundary. If the history
-        does not reach back that far, the oldest sample is used.
+        does not reach back that far, the oldest sample is used. None means
+        the counters at the boundary are not known: there is no history, or
+        the boundary lies in a longer time without observation.
         """
         if not self._samples:
             return None
         baseline = self._samples[0]
+        following: BurnerSample | None = None
         for sample in self._samples:
             if sample.ts > boundary:
+                following = sample
                 break
             baseline = sample
+        if (
+            following is not None
+            and baseline.ts <= boundary
+            and boundary > following.known_since
+            and following.ts - following.known_since > MAX_GAP
+        ):
+            return None
         return baseline
 
     def starts_since(self, boundary: float) -> int | None:
@@ -112,88 +139,124 @@ class BurnerStatistics:
 
     def as_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable representation."""
-        return {"samples": [[s.ts, s.starts, s.work_min] for s in self._samples]}
+        return {
+            "samples": [
+                [s.ts, s.starts, s.work_min, s.known_since] for s in self._samples
+            ],
+            "last_seen": self._last_seen,
+        }
 
     def restore(self, data: Any) -> None:
         """Restore from :meth:`as_dict`. Invalid data is ignored."""
         self._samples.clear()
+        self._last_seen = None
         if not isinstance(data, dict):
             return
-        for item in data.get("samples", []):
+        samples = data.get("samples")
+        for item in samples if isinstance(samples, list) else []:
             try:
-                ts, starts, work_min = item
+                ts, starts, work_min, known_since = item
                 sample = BurnerSample(
-                    float(ts), int(starts), None if work_min is None else int(work_min)
+                    float(ts),
+                    int(starts),
+                    None if work_min is None else int(work_min),
+                    float(known_since),
                 )
             except TypeError, ValueError:
                 continue
             if self._samples and sample.ts < self._samples[-1].ts:
                 continue
             self._samples.append(sample)
+        if not self._samples:
+            return
+        last_seen = data.get("last_seen")
+        newest = self._samples[-1].ts
+        if isinstance(last_seen, (int, float)) and not isinstance(last_seen, bool):
+            self._last_seen = max(float(last_seen), newest)
+        else:
+            self._last_seen = newest
 
 
 class DailyMeter:
-    """Consumption of a continuously counting meter since local midnight."""
+    """Consumption of a continuously counting meter since local midnight.
 
-    def __init__(self) -> None:
+    The consumption is summed up from the differences between readings, so a
+    meter that is replaced or reset during the day does not lose what was
+    counted before. ``source`` names what is being counted (entity and unit):
+    stored state of another source is not taken over.
+    """
+
+    def __init__(self, source: str | None = None) -> None:
         """Initialize without readings."""
+        self._source = source
         self._day: date | None = None
-        self._start: float | None = None
+        self._consumed = 0.0
         self._last: float | None = None
-        self._current: float | None = None
+        self._low = 0
+        self._valid = False
 
     def update(self, today: date, reading: float | None) -> bool:
         """Feed the current meter reading. Returns True if the state changed."""
         if reading is None:
-            # Source not available: no value, but keep the day's baseline.
-            self._current = None
+            # Source not available: no value, but keep what was counted.
+            self._valid = False
             return False
 
-        before = (self._day, self._start, self._last)
-        if self._day != today or self._start is None:
-            if (
-                self._day is not None
-                and self._last is not None
-                and today - self._day == timedelta(days=1)
-                and reading >= self._last
-            ):
-                # Continue from the last reading of the previous day.
-                self._start = self._last
-            else:
-                self._start = reading
+        before = (self._day, self._consumed, self._last, self._low)
+        if self._day != today:
+            # A new day starts at zero. Directly after the previous day it
+            # continues from that day's last reading, otherwise from now.
+            if self._day is None or today - self._day != timedelta(days=1):
+                self._last = None
+                self._low = 0
+            self._consumed = 0.0
             self._day = today
-        elif reading < self._start:
-            # Meter was replaced or reset.
-            self._start = reading
 
-        self._last = reading
-        self._current = reading
-        return before != (self._day, self._start, self._last)
+        if self._last is None:
+            self._last = reading
+            self._low = 0
+        elif reading >= self._last:
+            self._consumed += reading - self._last
+            self._last = reading
+            self._low = 0
+        else:
+            self._low += 1
+            if self._low >= LOW_READINGS_TO_ACCEPT:
+                # Meter was replaced or reset: go on counting from here.
+                self._last = reading
+                self._low = 0
+
+        self._valid = True
+        return before != (self._day, self._consumed, self._last, self._low)
 
     @property
     def consumed(self) -> float | None:
         """Return the consumption since midnight, None without a reading."""
-        if self._current is None or self._start is None:
+        if not self._valid:
             return None
-        return max(self._current - self._start, 0.0)
+        return self._consumed
 
     def as_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable representation."""
         return {
+            "source": self._source,
             "day": self._day.isoformat() if self._day else None,
-            "start": self._start,
+            "consumed": self._consumed,
             "last": self._last,
         }
 
     def restore(self, data: Any) -> None:
-        """Restore from :meth:`as_dict`. Invalid data is ignored."""
-        if not isinstance(data, dict):
+        """Restore from :meth:`as_dict`. Invalid or foreign data is ignored."""
+        if not isinstance(data, dict) or data.get("source") != self._source:
             return
         try:
             day = date.fromisoformat(data["day"]) if data.get("day") else None
-            start = None if data.get("start") is None else float(data["start"])
+            consumed = float(data.get("consumed") or 0.0)
             last = None if data.get("last") is None else float(data["last"])
         except KeyError, TypeError, ValueError:
             return
-        self._day, self._start, self._last = day, start, last
-        self._current = None
+        if day is None or consumed < 0:
+            return
+        self._day, self._consumed, self._last = day, consumed, last
+        self._low = 0
+        self._valid = False

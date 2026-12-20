@@ -50,5 +50,6 @@ async def test_diagnostics_when_gateway_is_gone(
     gateway.offline = True
     gateway.apply()
     dump = await async_get_config_entry_diagnostics(hass, mock_entry)
-    assert "error" in dump["gateway"]["system"]
+    assert dump["gateway"]["system"] == {"error": "EmsEspConnectionError"}
+    assert HOST not in str(dump)
     assert dump["gateway"]["devices"] == {}

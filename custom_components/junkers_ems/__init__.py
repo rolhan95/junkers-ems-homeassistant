@@ -7,8 +7,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.storage import Store
 
@@ -33,6 +33,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: JunkersEmsConfigEntry) -
         config_entry_id=entry.entry_id, **gateway_device_kwargs(coordinator)
     )
     coordinator.gateway_device_id = gateway.id
+
+    async def _save_on_stop(_: Event) -> None:
+        """Write the history when Home Assistant shuts down."""
+        await coordinator.async_save()
+
+    entry.async_on_unload(
+        hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, _save_on_stop)
+    )
 
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

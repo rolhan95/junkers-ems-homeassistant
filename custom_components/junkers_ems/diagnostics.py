@@ -42,7 +42,8 @@ async def async_get_config_entry_diagnostics(
     try:
         system = await client.async_get_system()
     except EmsEspError as err:
-        system = {"error": str(err)}
+        # Only the kind of error: its text can contain the address.
+        system = {"error": type(err).__name__}
 
     device_types: list[str] = []
     for device in system.get("devices") or []:
@@ -62,7 +63,7 @@ async def async_get_config_entry_diagnostics(
             try:
                 dump[name] = await fetch(device_type)
             except EmsEspError as err:
-                dump[name] = {"error": str(err)}
+                dump[name] = {"error": type(err).__name__}
         devices[device_type] = dump
 
     return {

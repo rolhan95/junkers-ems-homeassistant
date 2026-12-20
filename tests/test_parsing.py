@@ -82,3 +82,8 @@ def test_get_path() -> None:
     assert get_path(data, "dhw.missing") is None
     assert get_path(data, "flat.deeper") is None
     assert get_path(None, "x") is None
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf", float("nan"), float("inf")])
+def test_parse_number_rejects_values_that_are_not_finite(value) -> None:
+    assert parse_number(value) is None

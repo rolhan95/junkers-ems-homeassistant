@@ -22,6 +22,10 @@ class EmsEspConnectionError(EmsEspError):
     """The gateway could not be reached or did not answer in time."""
 
 
+class EmsEspBusyError(EmsEspConnectionError):
+    """The gateway is answering another request (HTTP 429)."""
+
+
 class EmsEspAuthError(EmsEspError):
     """The gateway rejected the request (missing or invalid token)."""
 
@@ -57,6 +61,8 @@ class EmsEspClient:
         self._session = session
         self.host = host
         self._token = token or None
+        # EMS-ESP answers one GET at a time: never send two at once.
+        self._lock = asyncio.Lock()
 
     @property
     def base_url(self) -> str:
@@ -80,6 +86,11 @@ class EmsEspClient:
 
     async def _async_get(self, path: str) -> dict[str, Any]:
         """Issue a GET request and return the decoded JSON object."""
+        async with self._lock:
+            return await self._async_get_unlocked(path)
+
+    async def _async_get_unlocked(self, path: str) -> dict[str, Any]:
+        """Issue a GET request without waiting for other requests."""
         url = f"{self.base_url}/api/{path}"
         headers = {"Accept": "application/json"}
         if self._token:
@@ -122,7 +133,7 @@ class EmsEspClient:
         if status == 404:
             raise EmsEspNotFoundError(f"/api/{path} does not exist on the gateway")
         if status == 429:
-            raise EmsEspConnectionError(f"Gateway is busy (HTTP 429) on /api/{path}")
+            raise EmsEspBusyError(f"Gateway is busy (HTTP 429) on /api/{path}")
         if status != 200:
             raise EmsEspResponseError(
                 f"Gateway answered /api/{path} with HTTP {status}"

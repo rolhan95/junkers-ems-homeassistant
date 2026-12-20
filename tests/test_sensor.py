@@ -35,7 +35,8 @@ async def _tick(
 ) -> None:
     freezer.tick(timedelta(seconds=seconds))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    # The scheduled refresh runs as a background task.
+    await hass.async_block_till_done(wait_background_tasks=True)
 
 
 def _value(hass: HomeAssistant, entry: MockConfigEntry, key: str) -> str:
@@ -256,9 +257,107 @@ async def test_new_day_resets_daily_values(
     assert _value(hass, mock_entry, "burner_starts_today") == "4"
     assert float(_value(hass, mock_entry, "gas_energy_today")) == 8.0
 
+    await _tick(hass, freezer, 900)  # 23:55
     gateway.boiler["burnstarts"] += 1
     gateway.apply()
     hass.states.async_set(GAS, "110", {"unit_of_measurement": "kWh"})
-    await _tick(hass, freezer, 1800)  # 00:10 on the next day
+    await _tick(hass, freezer, 900)  # 00:10 on the next day
     assert _value(hass, mock_entry, "burner_starts_today") == "1"
     assert float(_value(hass, mock_entry, "gas_energy_today")) == 2.0
+
+
+async def test_gas_meter_in_another_volume_unit(
+    hass: HomeAssistant,
+    gateway: MockGateway,
+    mock_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A meter that counts in litres is converted to cubic metres."""
+    freezer.move_to("2026-12-20 10:00:00+00:00")
+    hass.states.async_set(GAS, "1000000", {"unit_of_measurement": "L"})
+    update_entry(
+        hass,
+        mock_entry,
+        options={
+            CONF_SCAN_INTERVAL: 30,
+            CONF_GAS_METER: GAS,
+            CONF_GAS_METER_UNIT: GAS_UNIT_M3,
+        },
+    )
+    await setup_entry(hass, mock_entry)
+    hass.states.async_set(GAS, "1002500", {"unit_of_measurement": "L"})
+    await _tick(hass, freezer, 31)
+    assert float(_value(hass, mock_entry, "gas_volume_today")) == pytest.approx(2.5)
+
+
+async def test_meter_is_counted_while_the_gateway_is_away(
+    hass: HomeAssistant,
+    gateway: MockGateway,
+    mock_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Consumption before midnight must not move into the next day."""
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    freezer.move_to("2026-12-20 21:00:00+00:00")  # 22:00 local time
+    hass.states.async_set(GAS, "100", {"unit_of_measurement": "kWh"})
+    update_entry(
+        hass,
+        mock_entry,
+        options={
+            CONF_SCAN_INTERVAL: 30,
+            CONF_GAS_METER: GAS,
+            CONF_GAS_METER_UNIT: GAS_UNIT_KWH,
+        },
+    )
+    await setup_entry(hass, mock_entry)
+
+    gateway.offline = True
+    gateway.apply()
+    for _ in range(11):  # until 22:55, polling slows down to every 5 minutes
+        await _tick(hass, freezer, 300)
+    hass.states.async_set(GAS, "120", {"unit_of_measurement": "kWh"})
+    for _ in range(37):  # until 02:00
+        await _tick(hass, freezer, 300)
+    hass.states.async_set(GAS, "123", {"unit_of_measurement": "kWh"})
+
+    gateway.offline = False
+    gateway.apply()
+    await _tick(hass, freezer, 300)
+    assert float(_value(hass, mock_entry, "gas_energy_today")) == pytest.approx(3.0)
+
+
+async def test_changing_the_meter_starts_from_zero(
+    hass: HomeAssistant,
+    gateway: MockGateway,
+    mock_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    freezer.move_to("2026-12-20 10:00:00+00:00")
+    hass.states.async_set(GAS, "1200", {"unit_of_measurement": "m³"})
+    hass.states.async_set("sensor.gas_energy", "13000", {"unit_of_measurement": "kWh"})
+    update_entry(
+        hass,
+        mock_entry,
+        options={
+            CONF_SCAN_INTERVAL: 30,
+            CONF_GAS_METER: GAS,
+            CONF_GAS_METER_UNIT: GAS_UNIT_M3,
+            CONF_CALORIFIC_VALUE: 10.0,
+        },
+    )
+    await setup_entry(hass, mock_entry)
+    hass.states.async_set(GAS, "1203", {"unit_of_measurement": "m³"})
+    await _tick(hass, freezer, 31)
+    assert float(_value(hass, mock_entry, "gas_energy_today")) == pytest.approx(30.0)
+
+    hass.config_entries.async_update_entry(
+        mock_entry,
+        options={
+            CONF_SCAN_INTERVAL: 30,
+            CONF_GAS_METER: "sensor.gas_energy",
+            CONF_GAS_METER_UNIT: GAS_UNIT_KWH,
+        },
+    )
+    await hass.config_entries.async_reload(mock_entry.entry_id)
+    await hass.async_block_till_done()
+    assert float(_value(hass, mock_entry, "gas_energy_today")) == 0.0

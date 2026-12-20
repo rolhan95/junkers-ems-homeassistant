@@ -94,6 +94,11 @@ Der Gasanteil wird je Tag berechnet:
 Gasanteil = Gas-Energie / (Gas-Energie + Wärme der Wärmepumpe)
 ```
 
+Die Zähler werden auch gelesen, solange das Gateway nicht erreichbar ist. Ein
+einzelner Zählerstand unter dem vorherigen wird ignoriert. Erst nach drei
+solchen Zählerständen in Folge geht die Integration von einem neuen oder
+zurückgesetzten Zähler aus und zählt von dort weiter.
+
 ## So entstehen die Brenner-Kennzahlen
 
 Die Integration merkt sich den Zähler der Brennerstarts und die
@@ -105,7 +110,10 @@ Brennerlaufzeit der Therme, sobald sie sich ändern. Daraus berechnet sie:
 - **Mittlere Brennerlaufzeit je Start:** Brennerminuten geteilt durch
   Brennerstarts über die letzten 24 Stunden
 
-Der Verlauf bleibt über Neustarts von Home Assistant erhalten.
+Der Verlauf bleibt über Neustarts von Home Assistant erhalten. Konnte die
+Therme länger als 15 Minuten nicht gelesen werden und gab es in dieser Zeit
+Brennerstarts, werden die Kennzahlen, deren Zeitraum in dieser Lücke beginnt,
+als unbekannt angezeigt, weil der Zeitpunkt dieser Starts nicht bekannt ist.
 
 ## Hinweise
 
