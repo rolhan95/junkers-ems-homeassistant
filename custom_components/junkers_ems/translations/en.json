@@ -1,0 +1,448 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "Connect EMS-ESP gateway",
+        "description": "The integration reads the values of the boiler and the controller through the REST API of the gateway. Without write access it only sends read requests.",
+        "data": {
+          "host": "Gateway address",
+          "token": "Access token",
+          "scan_interval": "Polling interval",
+          "allow_write": "Allow write access"
+        },
+        "data_description": {
+          "host": "Host name or IP address of the gateway. Example: ems-esp.local or 192.168.1.50 With https:// in front the integration requests the gateway encrypted. This only works if your gateway can be reached at such an address.",
+          "token": "Needed for write access: token of an admin user from EMS-ESP (Settings, Security). Up to EMS-ESP 3.9 reading needs no token, so the field can stay empty then. From EMS-ESP 3.10 the gateway asks for an API key for reading as well. The token is only sent when the gateway asks for it. Without https:// in the address it crosses your network unencrypted.",
+          "scan_interval": "How often the integration reads the values, in seconds. Example: 30",
+          "allow_write": "Off: the integration only reads and sends no write commands. On: the switch \"Gas release\", the setting \"Flow temperature limit\" and the selection \"Operating mode\" are added."
+        }
+      },
+      "zeroconf_confirm": {
+        "title": "Check the discovered gateway",
+        "description": "A device named {name} at the address {host} announced itself as an EMS-ESP gateway on the network. This information comes from the device itself and cannot be verified.\n\nOnly continue if {host} is the address of your gateway. An access token that you enter in the next step is sent to this address.",
+        "submit": "Address is correct, set up gateway"
+      },
+      "reconfigure": {
+        "title": "Change the gateway connection",
+        "description": "Change address, access token or write access here. The connection is checked when you save.",
+        "data": {
+          "host": "Gateway address",
+          "token": "Access token",
+          "allow_write": "Allow write access"
+        },
+        "data_description": {
+          "host": "Host name or IP address of the gateway. Example: ems-esp.local or 192.168.1.50 With https:// in front the integration requests the gateway encrypted. This only works if your gateway can be reached at such an address.",
+          "token": "Needed for write access: token of an admin user from EMS-ESP (Settings, Security). Up to EMS-ESP 3.9 reading needs no token. An empty field removes the stored token. The token is only sent when the gateway asks for it. Without https:// in the address it crosses your network unencrypted.",
+          "allow_write": "Off: the integration only reads and sends no write commands. On: the switch \"Gas release\", the setting \"Flow temperature limit\" and the selection \"Operating mode\" are added."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Enter access token",
+        "description": "The gateway {host} rejected the access. Enter a valid access token. From EMS-ESP 3.10 on an API key is required for reading as well.",
+        "data": {
+          "token": "Access token"
+        },
+        "data_description": {
+          "token": "API key or access token from EMS-ESP (Settings, Security)."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "The gateway does not answer. Check the address and the network connection and try again.",
+      "invalid_auth": "The gateway rejected the access. Enter a valid access token.",
+      "not_ems_esp": "No EMS-ESP gateway answers at this address. Check the address.",
+      "unknown": "Checking the connection stopped with an unexpected error. See the Home Assistant log for details.",
+      "token_required": "The gateway asks for an access token for write access. Enter the token of an admin user from EMS-ESP or turn write access off."
+    },
+    "abort": {
+      "already_configured": "This gateway is already set up.",
+      "already_in_progress": "The setup of this gateway is already in progress.",
+      "not_ems_esp": "The discovered device is not an EMS-ESP gateway.",
+      "reauth_successful": "The access token was saved.",
+      "reconfigure_successful": "The connection was changed."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Junkers EMS settings",
+        "description": "The meters are optional. With a gas meter the integration calculates the gas consumption of the day, with a heat meter sensor of the heat pump also the share of gas in the heat.",
+        "data": {
+          "scan_interval": "Polling interval",
+          "gas_meter_entity": "Gas meter",
+          "gas_meter_unit": "Unit of the gas meter",
+          "calorific_value": "Calorific value",
+          "heat_pump_heat_entity": "Heat produced by the heat pump",
+          "min_runtime": "Minimum runtime after release",
+          "min_lock_time": "Minimum lock time after lock"
+        },
+        "data_description": {
+          "scan_interval": "How often the integration reads the values, in seconds. Example: 30",
+          "gas_meter_entity": "Sensor with the continuous reading of the gas meter. Leave empty if no gas meter is available.",
+          "gas_meter_unit": "Unit in which this sensor counts: cubic meters or kilowatt hours.",
+          "calorific_value": "Only for a meter in cubic meters: energy per cubic meter of gas, on the gas bill calorific value times conversion factor. Example: 10.3. Without this value the gas consumption is only available in cubic meters.",
+          "heat_pump_heat_entity": "Sensor with the continuously counted heat produced by the heat pump. Leave empty if no gas share should be calculated.",
+          "min_runtime": "The boiler stays released at least this long after a release, in minutes. It cannot be locked before that. Example: 120",
+          "min_lock_time": "The boiler stays locked at least this long after a lock, in minutes. It cannot be released before that. Example: 30"
+        }
+      }
+    },
+    "error": {
+      "unit_mismatch": "The selected gas meter counts in a different unit. Select the unit the sensor shows."
+    }
+  },
+  "selector": {
+    "gas_meter_unit": {
+      "options": {
+        "m3": "Cubic meters (m³)",
+        "kwh": "Kilowatt hours (kWh)"
+      }
+    }
+  },
+  "device": {
+    "gateway": {
+      "name": "EMS-ESP gateway"
+    },
+    "boiler": {
+      "name": "Gas boiler"
+    },
+    "thermostat": {
+      "name": "Heating controller"
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "heating_active": {
+        "name": "Heating"
+      },
+      "dhw_active": {
+        "name": "Hot water heating"
+      },
+      "burner": {
+        "name": "Burner"
+      },
+      "heating_pump": {
+        "name": "Heating pump"
+      },
+      "gas_lock": {
+        "name": "Gas lock"
+      },
+      "heating_enabled": {
+        "name": "Heating enabled"
+      },
+      "fan": {
+        "name": "Fan"
+      },
+      "ignition": {
+        "name": "Ignition"
+      },
+      "dhw_valve": {
+        "name": "3-way valve on hot water"
+      },
+      "dhw_enabled": {
+        "name": "Hot water enabled"
+      },
+      "dhw_disinfecting": {
+        "name": "Thermal disinfection"
+      },
+      "dhw_charging": {
+        "name": "Cylinder charging"
+      },
+      "dhw_charge": {
+        "name": "One-time hot water charge"
+      },
+      "readonly_mode": {
+        "name": "Read-only mode"
+      },
+      "tx_paused": {
+        "name": "Sending paused"
+      },
+      "bus_connected": {
+        "name": "EMS bus"
+      },
+      "gas_lock_ineffective": {
+        "name": "Gas lock without effect"
+      }
+    },
+    "sensor": {
+      "flow_temperature": {
+        "name": "Flow temperature"
+      },
+      "return_temperature": {
+        "name": "Return temperature"
+      },
+      "flow_setpoint": {
+        "name": "Flow setpoint"
+      },
+      "flow_limit": {
+        "name": "Flow temperature limit"
+      },
+      "burner_power": {
+        "name": "Burner power"
+      },
+      "burner_starts": {
+        "name": "Burner starts"
+      },
+      "burner_runtime": {
+        "name": "Burner runtime"
+      },
+      "operating_time": {
+        "name": "Operating time"
+      },
+      "system_pressure": {
+        "name": "System pressure"
+      },
+      "dhw_temperature": {
+        "name": "Hot water temperature"
+      },
+      "dhw_setpoint": {
+        "name": "Hot water setpoint"
+      },
+      "last_error_code": {
+        "name": "Last error code"
+      },
+      "service_code": {
+        "name": "Service code"
+      },
+      "service_code_number": {
+        "name": "Service code number"
+      },
+      "heating_starts": {
+        "name": "Burner starts heating"
+      },
+      "heating_runtime": {
+        "name": "Burner runtime heating"
+      },
+      "pump_modulation": {
+        "name": "Pump modulation"
+      },
+      "burner_power_limit": {
+        "name": "Maximum burner power"
+      },
+      "boiler_temperature": {
+        "name": "Boiler temperature"
+      },
+      "outdoor_temperature": {
+        "name": "Outdoor temperature"
+      },
+      "exhaust_temperature": {
+        "name": "Exhaust temperature"
+      },
+      "flame_current": {
+        "name": "Flame current"
+      },
+      "dhw_storage_temperature": {
+        "name": "Cylinder temperature"
+      },
+      "dhw_set_temperature": {
+        "name": "Hot water setpoint of the boiler"
+      },
+      "dhw_starts": {
+        "name": "Burner starts hot water"
+      },
+      "dhw_runtime": {
+        "name": "Burner runtime hot water"
+      },
+      "energy_total": {
+        "name": "Total energy (calculated)"
+      },
+      "energy_heating": {
+        "name": "Heating energy (calculated)"
+      },
+      "energy_dhw": {
+        "name": "Hot water energy (calculated)"
+      },
+      "maintenance_message": {
+        "name": "Maintenance message"
+      },
+      "operating_mode": {
+        "name": "Operating mode",
+        "state": {
+          "nofrost": "Frost protection",
+          "eco": "Eco",
+          "heat": "Heat",
+          "auto": "Auto"
+        }
+      },
+      "mode_type": {
+        "name": "Current level",
+        "state": {
+          "nofrost": "Frost protection",
+          "eco": "Eco",
+          "heat": "Heat"
+        }
+      },
+      "room_setpoint": {
+        "name": "Room setpoint"
+      },
+      "room_temperature": {
+        "name": "Room temperature"
+      },
+      "target_flow_temperature": {
+        "name": "Heating circuit flow setpoint"
+      },
+      "min_flow_temperature": {
+        "name": "Minimum flow temperature"
+      },
+      "max_flow_temperature": {
+        "name": "Maximum flow temperature"
+      },
+      "design_temperature": {
+        "name": "Design temperature"
+      },
+      "summer_temperature": {
+        "name": "Summer switchover"
+      },
+      "error_code": {
+        "name": "Error code"
+      },
+      "heat_temperature": {
+        "name": "Heat temperature"
+      },
+      "eco_temperature": {
+        "name": "Eco temperature"
+      },
+      "nofrost_temperature": {
+        "name": "Frost protection temperature"
+      },
+      "program": {
+        "name": "Time program"
+      },
+      "heating_type": {
+        "name": "Heating type"
+      },
+      "control_mode": {
+        "name": "Control mode"
+      },
+      "firmware_version": {
+        "name": "Firmware version"
+      },
+      "bus_protocol": {
+        "name": "Bus protocol"
+      },
+      "rx_quality": {
+        "name": "Receive quality"
+      },
+      "tx_quality": {
+        "name": "Transmit quality"
+      },
+      "burner_starts_last_hour": {
+        "name": "Burner starts last hour"
+      },
+      "burner_starts_today": {
+        "name": "Burner starts today"
+      },
+      "burner_runtime_per_start_24h": {
+        "name": "Mean burner runtime per start (24 h)"
+      },
+      "burner_runtime_per_start_total": {
+        "name": "Mean burner runtime per start (total)"
+      },
+      "gas_volume_today": {
+        "name": "Gas consumption today"
+      },
+      "gas_energy_today": {
+        "name": "Gas energy today"
+      },
+      "heat_pump_heat_today": {
+        "name": "Heat pump heat today"
+      },
+      "gas_share_today": {
+        "name": "Gas share of heat today"
+      },
+      "gas_release_changeable_from": {
+        "name": "Gas release switchable from"
+      }
+    },
+    "switch": {
+      "gas_release": {
+        "name": "Gas release"
+      }
+    },
+    "number": {
+      "flow_temperature_limit": {
+        "name": "Flow temperature limit"
+      }
+    },
+    "select": {
+      "operating_mode": {
+        "name": "Operating mode",
+        "state": {
+          "nofrost": "Frost protection",
+          "eco": "Eco",
+          "heat": "Heat",
+          "auto": "Auto"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "The gateway cannot be reached: {error}"
+    },
+    "invalid_response": {
+      "message": "The gateway answered unexpectedly: {error}"
+    },
+    "auth_failed": {
+      "message": "The gateway rejected the access. Enter a valid access token."
+    },
+    "write_not_allowed": {
+      "message": "Write access is not allowed. Turn it on with \"Reconfigure\" if the integration should control the boiler."
+    },
+    "gateway_unavailable": {
+      "message": "The gateway cannot be reached right now, so nothing was changed. The boiler keeps running on the heating controller. Try again once the connection is back."
+    },
+    "gateway_readonly": {
+      "message": "The read-only mode of EMS-ESP is active, the gateway sends nothing to the boiler. Turn the read-only mode off in the EMS-ESP settings."
+    },
+    "gateway_tx_paused": {
+      "message": "Sending is paused in EMS-ESP, the gateway sends nothing to the boiler. End the pause in EMS-ESP."
+    },
+    "write_auth_failed": {
+      "message": "The gateway rejected the write command because the access token is missing or invalid. Enter the token of an admin user from EMS-ESP."
+    },
+    "write_failed": {
+      "message": "The gateway did not answer the write command: {error}. Check the value shown and the network connection."
+    },
+    "write_rejected": {
+      "message": "The gateway rejected the write command: {error}. Check in EMS-ESP whether this value can be written there."
+    },
+    "readback_mismatch": {
+      "message": "The gateway accepted the command but still reports the old value. Check the EMS-ESP log to see whether the device accepts this value."
+    },
+    "value_unknown": {
+      "message": "The gateway does not report this value right now, so nothing was changed. Wait until the value is shown again."
+    },
+    "min_runtime_active": {
+      "message": "The minimum runtime after the release is still running. The boiler can be locked from {time}."
+    },
+    "min_lock_time_active": {
+      "message": "The minimum lock time is still running. The boiler can be released from {time}."
+    },
+    "boost_active": {
+      "message": "The legionella release runs until {time}. The boiler cannot be locked until then."
+    },
+    "flow_limit_too_soon": {
+      "message": "The flow temperature limit was changed less than 15 minutes ago. The next change is possible from {time}."
+    },
+    "flow_limit_out_of_range": {
+      "message": "The flow temperature limit must be between 30 and 75 °C."
+    },
+    "boost_too_short": {
+      "message": "The legionella release lasts at least {minutes} minutes. Choose a longer duration."
+    }
+  },
+  "services": {
+    "legionella_boost": {
+      "name": "Start legionella release",
+      "description": "Releases the boiler once for the chosen time, for example for the weekly hot water disinfection. If the boiler was locked, it is locked again afterwards. After a legionella release has locked the boiler again, the minimum lock time also applies to the next legionella release.",
+      "fields": {
+        "duration": {
+          "name": "Duration",
+          "description": "The boiler stays released this long, at least 15 minutes. Example: 01:30:00"
+        }
+      }
+    }
+  }
+}

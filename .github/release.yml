@@ -1,0 +1,16 @@
+changelog:
+  exclude:
+    labels: [abhaengigkeiten]
+  categories:
+    - title: Neu
+      labels: [idee]
+    - title: Verbessert
+      labels: [verbesserung, bedienbarkeit]
+    - title: Behoben
+      labels: [fehler]
+    - title: Sicherheit
+      labels: [sicherheit]
+    - title: Dokumentation
+      labels: [dokumentation]
+    - title: Weitere Änderungen
+      labels: ["*"]

@@ -1,0 +1,10 @@
+legionella_boost:
+  target:
+    entity:
+      integration: junkers_ems
+      domain: switch
+  fields:
+    duration:
+      required: true
+      selector:
+        duration:
