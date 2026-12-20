@@ -1,0 +1,27 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "burner": { "default": "mdi:fire-off", "state": { "on": "mdi:fire" } },
+      "gas_lock": { "default": "mdi:lock-open-variant-outline", "state": { "on": "mdi:lock-outline" } },
+      "heating_enabled": { "default": "mdi:radiator-off", "state": { "on": "mdi:radiator" } },
+      "readonly_mode": { "default": "mdi:pencil-outline", "state": { "on": "mdi:pencil-off-outline" } },
+      "tx_paused": { "default": "mdi:send-outline", "state": { "on": "mdi:pause-circle-outline" } }
+    },
+    "sensor": {
+      "burner_power": { "default": "mdi:fire" },
+      "burner_starts": { "default": "mdi:counter" },
+      "burner_starts_last_hour": { "default": "mdi:fire-circle" },
+      "burner_starts_today": { "default": "mdi:fire-circle" },
+      "burner_runtime_per_start_24h": { "default": "mdi:timer-outline" },
+      "burner_runtime_per_start_total": { "default": "mdi:timer-outline" },
+      "gas_share_today": { "default": "mdi:chart-donut" },
+      "operating_mode": { "default": "mdi:thermostat" },
+      "mode_type": { "default": "mdi:thermostat" },
+      "last_error_code": { "default": "mdi:alert-circle-outline" },
+      "service_code": { "default": "mdi:wrench-outline" },
+      "service_code_number": { "default": "mdi:wrench-outline" },
+      "error_code": { "default": "mdi:alert-circle-outline" },
+      "firmware_version": { "default": "mdi:chip" }
+    }
+  }
+}

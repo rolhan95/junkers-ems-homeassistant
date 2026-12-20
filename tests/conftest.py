@@ -1,0 +1,252 @@
+"""Shared fixtures and mocked gateway answers."""
+
+from __future__ import annotations
+
+from collections.abc import Generator
+import copy
+import sys
+from typing import Any
+
+import pytest
+
+if sys.platform == "win32":  # pragma: no cover - local development on Windows only
+    # On Windows the asyncio event loop needs real sockets (socketpair). In CI
+    # (Linux) the socket block of the Home Assistant test plugin stays active.
+    import pytest_socket
+
+    pytest_socket.disable_socket = lambda *a, **k: None
+
+from homeassistant.const import CONF_HOST, CONF_SCAN_INTERVAL
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+
+from custom_components.junkers_ems.const import CONF_ALLOW_WRITE, DOMAIN
+
+HOST = "192.168.1.50"
+BASE = f"http://{HOST}/api"
+
+SYSTEM: dict[str, Any] = {
+    "system": {
+        "version": "3.9.1",
+        "uptime": "000+01:02:03.000",
+        "uptimeSec": 3723,
+        "model": "Gateway E32 V2",
+        "txpause": False,
+    },
+    "network": {"network": "Ethernet", "hostname": "ems-esp", "enableMDNS": True},
+    "bus": {
+        "busStatus": "connected",
+        "busProtocol": "HT3",
+        "busRxLineQuality": 100,
+        "busTxLineQuality": 98,
+    },
+    "settings": {
+        "txMode": 3,
+        "noTokenApi": False,
+        "readonlyMode": False,
+        "fahrenheit": False,
+        "boolFormat": 1,
+        "enumFormat": 1,
+        "forceHeatingOff": False,
+    },
+    "devices": [
+        {
+            "type": "boiler",
+            "name": "Condens, Logamax/Logomatic, Cerapur Top, Greenstar, Generic HT3",
+            "deviceID": "0x08",
+            "productID": 95,
+            "brand": "Junkers",
+            "version": "23.04",
+            "entities": 60,
+        },
+        {
+            "type": "thermostat",
+            "name": "FW200",
+            "deviceID": "0x10",
+            "productID": 106,
+            "brand": "Junkers",
+            "version": "12.14",
+            "entities": 40,
+        },
+        {
+            "type": "mixer",
+            "name": "IPM",
+            "deviceID": "0x20",
+            "productID": 100,
+            "brand": "Junkers",
+            "version": "20.05",
+            "entities": 3,
+        },
+    ],
+}
+
+BOILER: dict[str, Any] = {
+    "heatingoff": "off",
+    "heatingactive": "on",
+    "tapwateractive": "off",
+    "selflowtemp": 55,
+    "heatingpumpmod": 80,
+    "curflowtemp": 52.3,
+    "rettemp": 41.7,
+    "syspress": 1.6,
+    "burngas": "on",
+    "flamecurr": 31.2,
+    "fanwork": "on",
+    "ignwork": "off",
+    "heatingactivated": "on",
+    "heatingtemp": 75,
+    "heatingpump": "on",
+    "selburnpow": 100,
+    "curburnpow": 43,
+    "burnstarts": 12345,
+    "burnworkmin": 456789,
+    "heatworkmin": 400000,
+    "heatstarts": 10000,
+    "ubauptime": 3940268,
+    "lastcode": "EA(227) 12.11.2026 08:15",
+    "servicecode": "-H",
+    "servicecodenumber": 200,
+    "dhw": {
+        "seltemp": 55,
+        "curtemp": 48.9,
+        "storagetemp1": 48.9,
+        "activated": "on",
+        "disinfecting": "off",
+        "3wayvalve": "off",
+        "starts": 2345,
+        "workm": 56789,
+    },
+}
+
+THERMOSTAT: dict[str, Any] = {
+    "errorcode": "",
+    "datetime": "20.12.2026 10:15",
+    "hc1": {
+        "seltemp": 21,
+        "currtemp": 20.4,
+        "mode": "auto",
+        "modetype": "heat",
+        "heattemp": 21,
+        "ecotemp": 17,
+        "nofrosttemp": 5,
+        "program": "prog a",
+        "targetflowtemp": 55,
+        "maxflowtemp": 75,
+        "minflowtemp": 25,
+        "designtemp": 70,
+        "summertemp": 18,
+        "heatingtype": "radiator",
+        "controlmode": "unmixed",
+    },
+    "dhw": {"charge": "off"},
+}
+
+
+@pytest.fixture(autouse=True)
+def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
+    """Allow custom integrations in all tests."""
+    return
+
+
+@pytest.fixture(autouse=True)
+def _no_real_network(mock_async_zeroconf: Any) -> None:
+    """Tests must never announce or open anything on the real network."""
+    return
+
+
+@pytest.fixture(autouse=True)
+def _only_get_requests(
+    aioclient_mock: AiohttpClientMocker,
+) -> Generator[None]:
+    """This version only reads: no test may ever cause anything but a GET."""
+    yield
+    methods = {call[0] for call in aioclient_mock.mock_calls}
+    assert methods <= {"GET"}, f"Unexpected HTTP methods: {methods}"
+
+
+class MockGateway:
+    """Mocked EMS-ESP gateway whose answers can be changed between polls."""
+
+    def __init__(self, aioclient_mock: AiohttpClientMocker) -> None:
+        self._mock = aioclient_mock
+        self.system: dict[str, Any] | None = copy.deepcopy(SYSTEM)
+        self.boiler: dict[str, Any] | None = copy.deepcopy(BOILER)
+        self.thermostat: dict[str, Any] | None = copy.deepcopy(THERMOSTAT)
+        self.status = 200
+        self.offline = False
+        self.apply()
+
+    def apply(self) -> None:
+        """Register the current answers."""
+        self._mock.clear_requests()
+        if self.offline:
+            for path in ("system", "boiler", "thermostat"):
+                self._mock.get(f"{BASE}/{path}", exc=TimeoutError())
+            return
+        if self.status != 200:
+            for path in ("system", "boiler", "thermostat"):
+                self._mock.get(f"{BASE}/{path}", status=self.status)
+            return
+        self._mock.get(f"{BASE}/system", json=self.system)
+        for path, payload in (("boiler", self.boiler), ("thermostat", self.thermostat)):
+            if payload is None:
+                self._mock.get(f"{BASE}/{path}", status=404, json={"message": "no"})
+            else:
+                self._mock.get(f"{BASE}/{path}", json=payload)
+        for path in ("boiler", "thermostat", "mixer"):
+            self._mock.get(
+                f"{BASE}/{path}/entities",
+                json={"example": {"name": "example", "writeable": False}},
+            )
+        self._mock.get(f"{BASE}/mixer", status=404, json={"message": "no values"})
+
+    @property
+    def calls(self) -> int:
+        """Return the number of requests so far."""
+        return len(self._mock.mock_calls)
+
+
+@pytest.fixture
+def gateway(aioclient_mock: AiohttpClientMocker) -> MockGateway:
+    """Return a mocked gateway that answers like EMS-ESP 3.9.1."""
+    return MockGateway(aioclient_mock)
+
+
+@pytest.fixture
+def mock_entry() -> MockConfigEntry:
+    """Return a read-only config entry."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title=f"Junkers EMS ({HOST})",
+        unique_id="ems-esp",
+        data={CONF_HOST: HOST, CONF_ALLOW_WRITE: False},
+        options={CONF_SCAN_INTERVAL: 30},
+    )
+
+
+async def setup_entry(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Add the entry and wait until it is set up."""
+    if hass.config_entries.async_get_entry(entry.entry_id) is None:
+        entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+def update_entry(hass: HomeAssistant, entry: MockConfigEntry, **changes: Any) -> None:
+    """Change data or options of an entry, adding it first if necessary."""
+    if hass.config_entries.async_get_entry(entry.entry_id) is None:
+        entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, **changes)
+
+
+def entity_id(
+    hass: HomeAssistant, entry: MockConfigEntry, platform: str, device: str, key: str
+) -> str:
+    """Return the entity id that belongs to a value of the integration."""
+    found = er.async_get(hass).async_get_entity_id(
+        platform, DOMAIN, f"{entry.entry_id}_{device}_{key}"
+    )
+    assert found, f"No entity for {device}/{key}"
+    return found

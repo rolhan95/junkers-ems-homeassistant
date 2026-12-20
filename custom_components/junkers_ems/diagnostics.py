@@ -1,0 +1,87 @@
+"""Diagnostics: a raw dump of everything the gateway reports."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.const import CONF_HOST, CONF_TOKEN
+from homeassistant.core import HomeAssistant
+
+from .api import EmsEspError
+from .coordinator import JunkersEmsConfigEntry
+
+TO_REDACT = {
+    CONF_HOST,
+    CONF_TOKEN,
+    "hostname",
+    "ssid",
+    "BSSID",
+    "localIP",
+    "gatewayIP",
+    "subnetMask",
+    "syslogIP",
+    "CORSOrigin",
+    "clientID",
+    "server",
+}
+
+
+async def async_get_config_entry_diagnostics(
+    hass: HomeAssistant, entry: JunkersEmsConfigEntry
+) -> dict[str, Any]:
+    """Return diagnostics for a config entry.
+
+    All devices the gateway lists are read once more, one after the other,
+    including the entity metadata (limits, writeable flag).
+    """
+    coordinator = entry.runtime_data
+    client = coordinator.client
+
+    system: dict[str, Any]
+    try:
+        system = await client.async_get_system()
+    except EmsEspError as err:
+        system = {"error": str(err)}
+
+    device_types: list[str] = []
+    for device in system.get("devices") or []:
+        if not isinstance(device, dict):
+            continue
+        device_type = device.get("type")
+        if isinstance(device_type, str) and device_type not in device_types:
+            device_types.append(device_type)
+
+    devices: dict[str, Any] = {}
+    for device_type in device_types:
+        dump: dict[str, Any] = {}
+        for name, fetch in (
+            ("values", client.async_get_device),
+            ("entities", client.async_get_device_entities),
+        ):
+            try:
+                dump[name] = await fetch(device_type)
+            except EmsEspError as err:
+                dump[name] = {"error": str(err)}
+        devices[device_type] = dump
+
+    return {
+        "entry": {
+            "data": async_redact_data(dict(entry.data), TO_REDACT),
+            "options": dict(entry.options),
+        },
+        "coordinator": {
+            "last_update_success": coordinator.last_update_success,
+            "failures": coordinator.failures,
+            "update_interval": (
+                coordinator.update_interval.total_seconds()
+                if coordinator.update_interval
+                else None
+            ),
+        },
+        "gateway": {
+            "system": async_redact_data(system, TO_REDACT),
+            "devices": devices,
+        },
+        "derived": dict(coordinator.data.derived) if coordinator.data else None,
+    }

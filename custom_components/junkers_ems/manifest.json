@@ -1,0 +1,20 @@
+{
+  "domain": "junkers_ems",
+  "name": "Junkers EMS",
+  "categories": ["climate.thermostats_heating"],
+  "codeowners": ["@rolhan95"],
+  "config_flow": true,
+  "connectivity": ["network"],
+  "documentation": "https://github.com/rolhan95/junkers-ems-homeassistant",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/rolhan95/junkers-ems-homeassistant/issues",
+  "requirements": [],
+  "version": "0.1.0",
+  "zeroconf": [
+    {
+      "type": "_http._tcp.local.",
+      "name": "ems-esp*"
+    }
+  ]
+}

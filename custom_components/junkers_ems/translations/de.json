@@ -1,0 +1,203 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "EMS-ESP-Gateway verbinden",
+        "description": "Die Integration liest die Werte der Therme und des Reglers über die REST-API des Gateways. Diese Version schreibt nichts an das Gateway.",
+        "data": {
+          "host": "Adresse des Gateways",
+          "token": "Zugriffstoken (optional)",
+          "scan_interval": "Abfrageintervall",
+          "allow_write": "Schreibzugriff erlauben"
+        },
+        "data_description": {
+          "host": "Rechnername oder IP-Adresse des Gateways. Beispiel: ems-esp.local oder 192.168.1.50",
+          "token": "Bis EMS-ESP 3.9 ist zum Lesen kein Token nötig, das Feld kann leer bleiben. Ab EMS-ESP 3.10 verlangt das Gateway auch zum Lesen einen API-Schlüssel. Sie finden ihn in EMS-ESP unter Einstellungen, Sicherheit.",
+          "scan_interval": "So oft liest die Integration die Werte, in Sekunden. Beispiel: 30",
+          "allow_write": "Diese Version liest nur. Die Einstellung wird gespeichert und gilt für die schreibenden Funktionen einer späteren Version (Gas-Freigabe, Vorlauf-Obergrenze)."
+        }
+      },
+      "reconfigure": {
+        "title": "Verbindung zum Gateway ändern",
+        "description": "Ändern Sie hier Adresse, Zugriffstoken oder Schreibzugriff. Die Verbindung wird beim Speichern geprüft.",
+        "data": {
+          "host": "Adresse des Gateways",
+          "token": "Zugriffstoken (optional)",
+          "allow_write": "Schreibzugriff erlauben"
+        },
+        "data_description": {
+          "host": "Rechnername oder IP-Adresse des Gateways. Beispiel: ems-esp.local oder 192.168.1.50",
+          "token": "Bis EMS-ESP 3.9 ist zum Lesen kein Token nötig. Ab EMS-ESP 3.10 verlangt das Gateway auch zum Lesen einen API-Schlüssel (in EMS-ESP unter Einstellungen, Sicherheit). Ein leeres Feld entfernt das gespeicherte Token.",
+          "allow_write": "Diese Version liest nur. Die Einstellung gilt für die schreibenden Funktionen einer späteren Version."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Zugriffstoken eintragen",
+        "description": "Das Gateway {host} hat den Zugriff abgelehnt. Tragen Sie ein gültiges Zugriffstoken ein. Ab EMS-ESP 3.10 ist ein API-Schlüssel auch zum Lesen nötig.",
+        "data": {
+          "token": "Zugriffstoken"
+        },
+        "data_description": {
+          "token": "API-Schlüssel oder Zugriffstoken aus EMS-ESP (Einstellungen, Sicherheit)."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Das Gateway antwortet nicht. Prüfen Sie die Adresse und die Netzwerkverbindung und versuchen Sie es erneut.",
+      "invalid_auth": "Das Gateway hat den Zugriff abgelehnt. Tragen Sie ein gültiges Zugriffstoken ein.",
+      "not_ems_esp": "Unter dieser Adresse antwortet kein EMS-ESP-Gateway. Prüfen Sie die Adresse.",
+      "unknown": "Die Prüfung der Verbindung ist mit einem unerwarteten Fehler abgebrochen. Einzelheiten stehen im Protokoll von Home Assistant."
+    },
+    "abort": {
+      "already_configured": "Dieses Gateway ist bereits eingerichtet.",
+      "not_ems_esp": "Das gefundene Gerät ist kein EMS-ESP-Gateway.",
+      "reauth_successful": "Das Zugriffstoken wurde gespeichert.",
+      "reconfigure_successful": "Die Verbindung wurde geändert."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Abfrage und Zähler",
+        "description": "Die Zähler sind optional. Mit einem Gaszähler berechnet die Integration den Gasverbrauch des Tages, mit einem Wärmemengen-Sensor der Wärmepumpe zusätzlich den Gasanteil an der Wärme.",
+        "data": {
+          "scan_interval": "Abfrageintervall",
+          "gas_meter_entity": "Gaszähler",
+          "gas_meter_unit": "Einheit des Gaszählers",
+          "calorific_value": "Brennwert",
+          "heat_pump_heat_entity": "Wärmemenge der Wärmepumpe"
+        },
+        "data_description": {
+          "scan_interval": "So oft liest die Integration die Werte, in Sekunden. Beispiel: 30",
+          "gas_meter_entity": "Sensor mit dem fortlaufenden Zählerstand des Gaszählers. Leer lassen, wenn kein Gaszähler eingebunden ist.",
+          "gas_meter_unit": "Einheit, in der dieser Sensor zählt: Kubikmeter oder Kilowattstunden.",
+          "calorific_value": "Nur bei einem Zähler in Kubikmetern: Energie je Kubikmeter Gas, laut Gasrechnung Brennwert mal Zustandszahl. Beispiel: 10,3. Ohne diesen Wert gibt es den Gasverbrauch nur in Kubikmetern.",
+          "heat_pump_heat_entity": "Sensor mit der fortlaufend gezählten erzeugten Wärme der Wärmepumpe. Leer lassen, wenn kein Gasanteil berechnet werden soll."
+        }
+      }
+    },
+    "error": {
+      "unit_mismatch": "Der gewählte Gaszähler zählt in einer anderen Einheit. Wählen Sie die Einheit, die der Sensor anzeigt."
+    }
+  },
+  "selector": {
+    "gas_meter_unit": {
+      "options": {
+        "m3": "Kubikmeter (m³)",
+        "kwh": "Kilowattstunden (kWh)"
+      }
+    }
+  },
+  "device": {
+    "gateway": { "name": "EMS-ESP-Gateway" },
+    "boiler": { "name": "Gastherme" },
+    "thermostat": { "name": "Heizungsregler" }
+  },
+  "entity": {
+    "binary_sensor": {
+      "heating_active": { "name": "Heizbetrieb" },
+      "dhw_active": { "name": "Warmwasserbereitung" },
+      "burner": { "name": "Brenner" },
+      "heating_pump": { "name": "Heizungspumpe" },
+      "gas_lock": { "name": "Gas-Sperre" },
+      "heating_enabled": { "name": "Heizbetrieb freigegeben" },
+      "fan": { "name": "Gebläse" },
+      "ignition": { "name": "Zündung" },
+      "dhw_valve": { "name": "3-Wege-Ventil auf Warmwasser" },
+      "dhw_enabled": { "name": "Warmwasser freigegeben" },
+      "dhw_disinfecting": { "name": "Thermische Desinfektion" },
+      "dhw_charging": { "name": "Speicherladung" },
+      "dhw_charge": { "name": "Einmalladung Warmwasser" },
+      "readonly_mode": { "name": "Nur-Lesen-Modus" },
+      "tx_paused": { "name": "Senden pausiert" },
+      "bus_connected": { "name": "EMS-Bus" }
+    },
+    "sensor": {
+      "flow_temperature": { "name": "Vorlauftemperatur" },
+      "return_temperature": { "name": "Rücklauftemperatur" },
+      "flow_setpoint": { "name": "Vorlauf-Soll" },
+      "flow_limit": { "name": "Vorlauf-Obergrenze" },
+      "burner_power": { "name": "Brennerleistung" },
+      "burner_starts": { "name": "Brennerstarts" },
+      "burner_runtime": { "name": "Brennerlaufzeit" },
+      "operating_time": { "name": "Betriebszeit" },
+      "system_pressure": { "name": "Anlagendruck" },
+      "dhw_temperature": { "name": "Warmwassertemperatur" },
+      "dhw_setpoint": { "name": "Warmwasser-Soll" },
+      "last_error_code": { "name": "Letzter Störcode" },
+      "service_code": { "name": "Servicecode" },
+      "service_code_number": { "name": "Servicecode-Nummer" },
+      "heating_starts": { "name": "Brennerstarts Heizen" },
+      "heating_runtime": { "name": "Brennerlaufzeit Heizen" },
+      "pump_modulation": { "name": "Pumpenmodulation" },
+      "burner_power_limit": { "name": "Maximale Brennerleistung" },
+      "boiler_temperature": { "name": "Kesseltemperatur" },
+      "outdoor_temperature": { "name": "Außentemperatur" },
+      "exhaust_temperature": { "name": "Abgastemperatur" },
+      "flame_current": { "name": "Flammenstrom" },
+      "dhw_storage_temperature": { "name": "Speichertemperatur" },
+      "dhw_set_temperature": { "name": "Warmwasser-Soll der Therme" },
+      "dhw_starts": { "name": "Brennerstarts Warmwasser" },
+      "dhw_runtime": { "name": "Brennerlaufzeit Warmwasser" },
+      "energy_total": { "name": "Energie gesamt (berechnet)" },
+      "energy_heating": { "name": "Energie Heizen (berechnet)" },
+      "energy_dhw": { "name": "Energie Warmwasser (berechnet)" },
+      "maintenance_message": { "name": "Wartungsmeldung" },
+      "operating_mode": {
+        "name": "Betriebsart",
+        "state": {
+          "nofrost": "Frostschutz",
+          "eco": "Sparen",
+          "heat": "Heizen",
+          "auto": "Automatik"
+        }
+      },
+      "mode_type": {
+        "name": "Aktuelle Stufe",
+        "state": {
+          "nofrost": "Frostschutz",
+          "eco": "Sparen",
+          "heat": "Heizen"
+        }
+      },
+      "room_setpoint": { "name": "Raum-Soll" },
+      "room_temperature": { "name": "Raumtemperatur" },
+      "target_flow_temperature": { "name": "Vorlauf-Soll Heizkreis" },
+      "min_flow_temperature": { "name": "Minimale Vorlauftemperatur" },
+      "max_flow_temperature": { "name": "Maximale Vorlauftemperatur" },
+      "design_temperature": { "name": "Auslegungstemperatur" },
+      "summer_temperature": { "name": "Sommerumschaltung" },
+      "error_code": { "name": "Störcode" },
+      "heat_temperature": { "name": "Temperatur Heizen" },
+      "eco_temperature": { "name": "Temperatur Sparen" },
+      "nofrost_temperature": { "name": "Temperatur Frostschutz" },
+      "program": { "name": "Zeitprogramm" },
+      "heating_type": { "name": "Heizungsart" },
+      "control_mode": { "name": "Regelungsart" },
+      "firmware_version": { "name": "Firmware-Version" },
+      "bus_protocol": { "name": "Bus-Protokoll" },
+      "rx_quality": { "name": "Empfangsqualität" },
+      "tx_quality": { "name": "Sendequalität" },
+      "burner_starts_last_hour": { "name": "Brennerstarts letzte Stunde" },
+      "burner_starts_today": { "name": "Brennerstarts heute" },
+      "burner_runtime_per_start_24h": { "name": "Mittlere Brennerlaufzeit je Start (24 h)" },
+      "burner_runtime_per_start_total": { "name": "Mittlere Brennerlaufzeit je Start (gesamt)" },
+      "gas_volume_today": { "name": "Gasverbrauch heute" },
+      "gas_energy_today": { "name": "Gas-Energie heute" },
+      "heat_pump_heat_today": { "name": "Wärmepumpen-Wärme heute" },
+      "gas_share_today": { "name": "Gasanteil an der Wärme heute" }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Das Gateway ist nicht erreichbar: {error}"
+    },
+    "invalid_response": {
+      "message": "Das Gateway hat unerwartet geantwortet: {error}"
+    },
+    "auth_failed": {
+      "message": "Das Gateway hat den Zugriff abgelehnt. Tragen Sie ein gültiges Zugriffstoken ein."
+    }
+  }
+}
