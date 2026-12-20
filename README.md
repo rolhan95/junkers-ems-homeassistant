@@ -70,12 +70,13 @@ needs no YAML and no MQTT.
 
 Go to **Settings > Devices & services > Add integration** and choose
 **Junkers EMS**. A gateway that announces itself in the network with a host
-name starting with `ems-esp` is offered automatically.
+name starting with `ems-esp` is offered automatically. Its name and address
+come from the device itself, so check the address shown before you continue.
 
 | Field | Meaning |
 | --- | --- |
-| Address of the gateway | Host name or IP address, for example `ems-esp.local` |
-| Access token | Needed for write access: token of an admin user from EMS-ESP. Up to EMS-ESP 3.9 reading needs no token. From EMS-ESP 3.10 the gateway asks for an API key for reading as well. |
+| Address of the gateway | Host name or IP address, for example `ems-esp.local`. With `https://` in front the gateway is requested encrypted, if it can be reached at such an address. |
+| Access token | Needed for write access: token of an admin user from EMS-ESP. Up to EMS-ESP 3.9 reading needs no token. From EMS-ESP 3.10 the gateway asks for an API key for reading as well. The token is only sent when the gateway asks for it. Without `https://` in the address it crosses your network unencrypted. |
 | Polling interval | How often the values are read, in seconds (default 30) |
 | Allow write access | Off by default. Only when you turn it on, the gas release, the flow temperature limit and the operating mode exist as settings. |
 
@@ -158,7 +159,10 @@ releases the boiler once for the chosen time. Its target is the switch **Gas
 release**. The action can be used in an automation, for example once a week
 before the hot water disinfection.
 
-- The release also works while the minimum lock time is running.
+- The release lasts at least 15 minutes.
+- The release also works while the minimum lock time after a lock by hand is
+  running. After a legionella release has locked the boiler again, the minimum
+  lock time also applies to the next legionella release.
 - If the boiler was locked before, it is locked again when the time is over.
   If it was already released, it stays released.
 - While the release is running, the boiler cannot be locked. Calling the

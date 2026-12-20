@@ -32,6 +32,11 @@ class ReleaseGuard:
         self._stored: tuple[bool, float | None] | None = None
 
     @property
+    def min_lock_time(self) -> float:
+        """Return the minimum lock time in seconds."""
+        return self._min_lock_time
+
+    @property
     def locked(self) -> bool | None:
         """Return the last state read from the gateway."""
         return self._locked

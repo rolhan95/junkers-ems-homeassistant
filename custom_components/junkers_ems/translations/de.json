@@ -12,11 +12,16 @@
           "allow_write": "Schreibzugriff erlauben"
         },
         "data_description": {
-          "host": "Rechnername oder IP-Adresse des Gateways. Beispiel: ems-esp.local oder 192.168.1.50",
-          "token": "Für den Schreibzugriff nötig: Token eines Admin-Benutzers aus EMS-ESP (Einstellungen, Sicherheit). Zum Lesen ist bis EMS-ESP 3.9 kein Token nötig, das Feld kann dann leer bleiben. Ab EMS-ESP 3.10 verlangt das Gateway auch zum Lesen einen API-Schlüssel.",
+          "host": "Rechnername oder IP-Adresse des Gateways. Beispiel: ems-esp.local oder 192.168.1.50 Mit vorangestelltem https:// fragt die Integration verschlüsselt ab. Das geht nur, wenn Ihr Gateway unter einer solchen Adresse erreichbar ist.",
+          "token": "Für den Schreibzugriff nötig: Token eines Admin-Benutzers aus EMS-ESP (Einstellungen, Sicherheit). Zum Lesen ist bis EMS-ESP 3.9 kein Token nötig, das Feld kann dann leer bleiben. Ab EMS-ESP 3.10 verlangt das Gateway auch zum Lesen einen API-Schlüssel. Das Token wird nur mitgesendet, wenn das Gateway es verlangt. Ohne https:// in der Adresse geht es unverschlüsselt durch Ihr Netzwerk.",
           "scan_interval": "So oft liest die Integration die Werte, in Sekunden. Beispiel: 30",
           "allow_write": "Aus: Die Integration liest nur und sendet keine Schreibbefehle. Ein: Es gibt zusätzlich den Schalter „Gas-Freigabe“, die Einstellung „Vorlauf-Obergrenze“ und die Auswahl „Betriebsart“."
         }
+      },
+      "zeroconf_confirm": {
+        "title": "Gefundenes Gateway prüfen",
+        "description": "Im Netzwerk hat sich ein Gerät mit dem Namen {name} unter der Adresse {host} als EMS-ESP-Gateway gemeldet. Diese Angaben stammen vom Gerät selbst und lassen sich nicht prüfen.\n\nFahren Sie nur fort, wenn {host} die Adresse Ihres Gateways ist. Ein Zugriffstoken, das Sie im nächsten Schritt eingeben, wird an diese Adresse gesendet.",
+        "submit": "Adresse stimmt, Gateway einrichten"
       },
       "reconfigure": {
         "title": "Verbindung zum Gateway ändern",
@@ -27,8 +32,8 @@
           "allow_write": "Schreibzugriff erlauben"
         },
         "data_description": {
-          "host": "Rechnername oder IP-Adresse des Gateways. Beispiel: ems-esp.local oder 192.168.1.50",
-          "token": "Für den Schreibzugriff nötig: Token eines Admin-Benutzers aus EMS-ESP (Einstellungen, Sicherheit). Zum Lesen ist bis EMS-ESP 3.9 kein Token nötig. Ein leeres Feld entfernt das gespeicherte Token.",
+          "host": "Rechnername oder IP-Adresse des Gateways. Beispiel: ems-esp.local oder 192.168.1.50 Mit vorangestelltem https:// fragt die Integration verschlüsselt ab. Das geht nur, wenn Ihr Gateway unter einer solchen Adresse erreichbar ist.",
+          "token": "Für den Schreibzugriff nötig: Token eines Admin-Benutzers aus EMS-ESP (Einstellungen, Sicherheit). Zum Lesen ist bis EMS-ESP 3.9 kein Token nötig. Ein leeres Feld entfernt das gespeicherte Token. Das Token wird nur mitgesendet, wenn das Gateway es verlangt. Ohne https:// in der Adresse geht es unverschlüsselt durch Ihr Netzwerk.",
           "allow_write": "Aus: Die Integration liest nur und sendet keine Schreibbefehle. Ein: Es gibt zusätzlich den Schalter „Gas-Freigabe“, die Einstellung „Vorlauf-Obergrenze“ und die Auswahl „Betriebsart“."
         }
       },
@@ -52,6 +57,7 @@
     },
     "abort": {
       "already_configured": "Dieses Gateway ist bereits eingerichtet.",
+      "already_in_progress": "Die Einrichtung dieses Gateways läuft bereits.",
       "not_ems_esp": "Das gefundene Gerät ist kein EMS-ESP-Gateway.",
       "reauth_successful": "Das Zugriffstoken wurde gespeichert.",
       "reconfigure_successful": "Die Verbindung wurde geändert."
@@ -422,16 +428,19 @@
     },
     "flow_limit_out_of_range": {
       "message": "Die Vorlauf-Obergrenze muss zwischen 30 und 75 °C liegen."
+    },
+    "boost_too_short": {
+      "message": "Die Legionellen-Freigabe dauert mindestens {minutes} Minuten. Wählen Sie eine längere Dauer."
     }
   },
   "services": {
     "legionella_boost": {
       "name": "Legionellen-Freigabe starten",
-      "description": "Gibt die Therme einmalig für die gewählte Dauer frei, zum Beispiel für die wöchentliche Warmwasser-Desinfektion. War die Therme gesperrt, wird sie danach wieder gesperrt.",
+      "description": "Gibt die Therme einmalig für die gewählte Dauer frei, zum Beispiel für die wöchentliche Warmwasser-Desinfektion. War die Therme gesperrt, wird sie danach wieder gesperrt. Hat eine Legionellen-Freigabe die Therme wieder gesperrt, gilt die Mindestsperrzeit auch für die nächste Legionellen-Freigabe.",
       "fields": {
         "duration": {
           "name": "Dauer",
-          "description": "So lange bleibt die Therme freigegeben. Beispiel: 01:30:00"
+          "description": "So lange bleibt die Therme freigegeben, mindestens 15 Minuten. Beispiel: 01:30:00"
         }
       }
     }

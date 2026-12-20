@@ -61,9 +61,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         schema={
             vol.Required(ATTR_DURATION): vol.All(
                 cv.positive_time_period,
-                vol.Range(
-                    min=timedelta(minutes=1), max=timedelta(hours=MAX_BOOST_HOURS)
-                ),
+                # The lower limit is checked by the coordinator, which answers
+                # with a message that says what to do.
+                vol.Range(max=timedelta(hours=MAX_BOOST_HOURS)),
             )
         },
         func="async_legionella_boost",
@@ -96,8 +96,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: JunkersEmsConfigEntry) -
     entry.async_on_unload(
         hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, _save_on_stop)
     )
-    # A legionella release does not survive a reload: nothing is written then.
-    entry.async_on_unload(coordinator.async_cancel_boost)
+    # Nothing is written once the entry is unloaded: a legionella release
+    # ends there, and calls that still wait for their turn send nothing.
+    entry.async_on_unload(coordinator.async_close)
 
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(

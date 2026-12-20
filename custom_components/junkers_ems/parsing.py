@@ -8,7 +8,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 import math
+import re
 from typing import Any
+
+from .const import MAX_TEXT_LENGTH
+
+# A host name as EMS-ESP reports it about itself (one DNS label)
+_HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9_-]{0,61}[a-z0-9])?")
+# The name of an EMS device type such as "boiler"
+_DEVICE_TYPE = re.compile(r"[a-z][a-z0-9_]{0,31}")
 
 _TRUE = {"on", "true", "1", "yes"}
 _FALSE = {"off", "false", "0", "no"}
@@ -60,13 +68,40 @@ def parse_number(value: Any) -> float | int | None:
     return None
 
 
+def clean_text(text: str, limit: int = MAX_TEXT_LENGTH) -> str:
+    """Return ``text`` as one bounded line without control characters.
+
+    Text from the gateway ends up in entity states, in the device registry,
+    in error messages and in the log. It must not be able to add lines there
+    or to grow without limit.
+    """
+    # Cut first: the rest of an over-long text is not even looked at.
+    text = text[: limit * 4]
+    cleaned = "".join(char if char.isprintable() else " " for char in text)
+    return " ".join(cleaned.split())[:limit].rstrip()
+
+
 def parse_text(value: Any) -> str | None:
     """Convert a text value, None if it is empty or not a scalar."""
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, (str, int, float)):
-        text = str(value).strip()
-        return text or None
+        return clean_text(str(value)) or None
+    return None
+
+
+def parse_hostname(value: Any) -> str | None:
+    """Return a host name in lower case, None if it is not a plain host name."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip().lower()
+    return text if _HOSTNAME.fullmatch(text) else None
+
+
+def parse_device_type(value: Any) -> str | None:
+    """Return the name of an EMS device type, None if it is not a plain name."""
+    if isinstance(value, str) and _DEVICE_TYPE.fullmatch(value):
+        return value
     return None
 
 

@@ -9,7 +9,9 @@ from homeassistant.const import CONF_HOST, CONF_TOKEN
 from homeassistant.core import HomeAssistant
 
 from .api import EmsEspError
+from .const import MAX_DIAGNOSTIC_DEVICES
 from .coordinator import JunkersEmsConfigEntry
+from .parsing import parse_device_type
 
 TO_REDACT = {
     CONF_HOST,
@@ -45,13 +47,18 @@ async def async_get_config_entry_diagnostics(
         # Only the kind of error: its text can contain the address.
         system = {"error": type(err).__name__}
 
-    device_types: list[str] = []
-    for device in system.get("devices") or []:
-        if not isinstance(device, dict):
-            continue
-        device_type = device.get("type")
-        if isinstance(device_type, str) and device_type not in device_types:
-            device_types.append(device_type)
+    # The list comes from the gateway: only plain type names, each once, and
+    # no more than a real gateway can have.
+    reported = system.get("devices")
+    found: dict[str, None] = {}
+    for device in reported if isinstance(reported, list) else []:
+        if len(found) >= MAX_DIAGNOSTIC_DEVICES:
+            break
+        if isinstance(device, dict) and (
+            device_type := parse_device_type(device.get("type"))
+        ):
+            found[device_type] = None
+    device_types = list(found)
 
     devices: dict[str, Any] = {}
     for device_type in device_types:

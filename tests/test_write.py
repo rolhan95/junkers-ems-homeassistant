@@ -566,8 +566,8 @@ async def test_second_legionella_release_replaces_the_first(
     await _boost(hass, ids["switch"], {"hours": 3})
     await tick(hass, freezer, 30 * MINUTE)
     # Shorten it: the boiler is still locked again at the new end.
-    await _boost(hass, ids["switch"], {"minutes": 10})
-    await tick(hass, freezer, 9 * MINUTE)
+    await _boost(hass, ids["switch"], {"minutes": 15})
+    await tick(hass, freezer, 14 * MINUTE)
     assert gateway.writes == [RELEASE]
     await tick(hass, freezer, 1 * MINUTE)
     assert gateway.writes == [RELEASE, LOCK]
@@ -610,7 +610,7 @@ async def test_legionella_release_does_not_survive_a_restart(
     assert hass.states.get(ids["switch"]).state == STATE_ON
 
 
-@pytest.mark.parametrize("duration", [{"seconds": 10}, {"hours": 25}, "nonsense"])
+@pytest.mark.parametrize("duration", [{"seconds": -10}, {"hours": 25}, "nonsense"])
 async def test_legionella_release_checks_the_duration(
     hass: HomeAssistant,
     gateway: MockGateway,

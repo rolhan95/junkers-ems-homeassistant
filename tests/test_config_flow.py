@@ -201,10 +201,17 @@ async def test_zeroconf_discovery(hass: HomeAssistant, gateway: MockGateway) -> 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_ZEROCONF}, data=DISCOVERY
     )
+    # First the announced address is shown, nothing can be entered yet.
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "zeroconf_confirm"
+    assert result["data_schema"] is None
+    assert result["description_placeholders"] == {"name": "ems-esp", "host": HOST}
+    flow = hass.config_entries.flow.async_progress_by_handler(DOMAIN)[0]
+    assert flow["context"]["title_placeholders"] == {"name": f"ems-esp ({HOST})"}
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
-    flow = hass.config_entries.flow.async_progress_by_handler(DOMAIN)[0]
-    assert flow["context"]["title_placeholders"] == {"name": "ems-esp"}
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_HOST: HOST}

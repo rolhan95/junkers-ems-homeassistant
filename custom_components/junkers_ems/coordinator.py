@@ -10,7 +10,7 @@ import logging
 import math
 from typing import Any
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     ATTR_UNIT_OF_MEASUREMENT,
     CONF_HOST,
@@ -42,6 +42,7 @@ from .api import (
     EmsEspError,
     EmsEspNotFoundError,
     EmsEspResponseError,
+    EmsEspWriteNotAllowedError,
 )
 from .const import (
     CONF_ALLOW_WRITE,
@@ -66,6 +67,7 @@ from .const import (
     HEATING_CIRCUIT,
     LOCK_EFFECT_DELAY,
     MAX_BACKOFF_INTERVAL,
+    MIN_BOOST_MINUTES,
     MODE_OPTIONS,
     POLLED_DEVICE_TYPES,
     READBACK_ATTEMPTS,
@@ -100,6 +102,13 @@ GAS_LOCK_INEFFECTIVE = "gas_lock_ineffective"
 type DerivedValue = float | int | bool | datetime | None
 
 type JunkersEmsConfigEntry = ConfigEntry[JunkersEmsCoordinator]
+
+
+def _stored_time(value: Any) -> float | None:
+    """Return a stored point in time, None if it is not a usable number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
 
 
 @dataclass(slots=True)
@@ -189,6 +198,10 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
         self.boost_until: datetime | None = None
         self._boost_relock = False
         self._boost_unsub: CALLBACK_TYPE | None = None
+        # When a legionella release last locked the boiler again
+        self._boost_relocked_at: float | None = None
+        # Set when the entry is unloaded: nothing is written after that.
+        self._closed = False
         self._flow_limit_written_at: float | None = None
         self._write_lock = asyncio.Lock()
         self._store: Store[dict[str, Any]] = Store(
@@ -205,11 +218,10 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
             control = stored.get("control")
             if isinstance(control, dict):
                 self.release_guard.restore(control.get("release"))
-                written_at = control.get("flow_limit_written_at")
-                if isinstance(written_at, (int, float)) and not isinstance(
-                    written_at, bool
-                ):
-                    self._flow_limit_written_at = float(written_at)
+                self._flow_limit_written_at = _stored_time(
+                    control.get("flow_limit_written_at")
+                )
+                self._boost_relocked_at = _stored_time(control.get("boost_relocked_at"))
 
     def _storage_data(self) -> dict[str, Any]:
         """Return the data to persist."""
@@ -221,6 +233,7 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
             "control": {
                 "release": self.release_guard.as_dict(),
                 "flow_limit_written_at": self._flow_limit_written_at,
+                "boost_relocked_at": self._boost_relocked_at,
             },
         }
 
@@ -469,15 +482,43 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
         """Format a point in time for an error message (local time)."""
         return dt_util.as_local(dt_util.utc_from_timestamp(ts)).strftime("%H:%M")
 
+    @callback
+    def async_close(self) -> None:
+        """Stop writing for good: the entry is unloaded or was changed.
+
+        Calls that are still waiting for their turn find the permission gone
+        and send nothing.
+        """
+        self._closed = True
+        self.client.revoke_write()
+        self.async_cancel_boost()
+
+    def _may_write(self) -> bool:
+        """Return True if writing is allowed right now.
+
+        Asked again before every step of a write: the permission is the one of
+        the loaded config entry, not a copy from the time of the start.
+        """
+        entry = self.config_entry
+        return (
+            self.allow_write
+            and not self._closed
+            and entry.state is ConfigEntryState.LOADED
+            and bool(entry.data.get(CONF_ALLOW_WRITE, False))
+        )
+
     async def _async_fresh_data(self) -> JunkersEmsData:
         """Read the values again and return them, or say why nothing is written.
 
         Every decision about a write is based on what the gateway reports
         right now, not on the last regular poll.
         """
-        if not self.allow_write:
+        if not self._may_write():
             raise self._error("write_not_allowed")
         await self.async_refresh()
+        if not self._may_write():
+            # Unloaded meanwhile: the refresh did not even run.
+            raise self._error("write_not_allowed")
         if not self.last_update_success or self.data is None:
             # Connection lost: change nothing, the controller keeps regulating.
             raise self._error("gateway_unavailable")
@@ -490,8 +531,12 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
 
     async def _async_send(self, device: str, name: str, value: str | float) -> None:
         """Send one value to the gateway."""
+        if not self._may_write():
+            raise self._error("write_not_allowed")
         try:
             await self.client.async_write(device, name, value)
+        except EmsEspWriteNotAllowedError as err:
+            raise self._error("write_not_allowed") from err
         except EmsEspAuthError as err:
             self.config_entry.async_start_reauth(self.hass)
             raise self._error("write_auth_failed") from err
@@ -583,17 +628,36 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
     async def async_legionella_boost(self, duration: timedelta) -> None:
         """Release the boiler once for ``duration``.
 
-        The minimum lock time does not apply: the release is limited in time
-        by itself. If the boiler was locked, it is locked again afterwards. A
-        boiler that was already released only stays protected against locking
-        until then.
+        The minimum lock time of a manual lock does not apply: the release is
+        limited in time by itself. If the boiler was locked, it is locked
+        again afterwards. A boiler that was already released only stays
+        protected against locking until then.
+
+        Two rules keep the release from switching the boiler in quick
+        succession: it lasts at least ``MIN_BOOST_MINUTES``, and after a
+        release has locked the boiler again, the minimum lock time applies to
+        the next release as well.
         """
+        if duration < timedelta(minutes=MIN_BOOST_MINUTES):
+            raise self._error(
+                "boost_too_short", validation=True, minutes=str(MIN_BOOST_MINUTES)
+            )
         async with self._write_lock:
             data = await self._async_fresh_data()
             was_locked = data.gas_locked
             if was_locked is None:
                 raise self._error("value_unknown")
             if was_locked:
+                ts = dt_util.utcnow().timestamp()
+                relocked_at = self._boost_relocked_at
+                if relocked_at is not None:
+                    until = relocked_at + self.release_guard.min_lock_time
+                    if relocked_at <= ts < until:
+                        raise self._error(
+                            "min_lock_time_active",
+                            validation=True,
+                            time=self._clock(until),
+                        )
                 await self._async_write_gas_lock(False)
 
             relock = was_locked or (self.boost_until is not None and self._boost_relock)
@@ -627,6 +691,8 @@ class JunkersEmsCoordinator(DataUpdateCoordinator[JunkersEmsData]):
                     # Only if it is still released: nothing is forced.
                     if data.gas_locked is False:
                         await self._async_write_gas_lock(True)
+                        self._boost_relocked_at = dt_util.utcnow().timestamp()
+                        await self.async_save()
             except HomeAssistantError as err:
                 _LOGGER.warning(
                     "The boiler was not locked again after the legionella release: %s",

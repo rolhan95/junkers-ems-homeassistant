@@ -37,6 +37,14 @@ REQUEST_TIMEOUT: Final = 10
 BUSY_RETRIES: Final = 2
 BUSY_RETRY_DELAY: Final = 0.5
 
+# Limits for everything the gateway sends: an answer is never read beyond
+# this size, and no text of the gateway gets longer than this.
+MAX_RESPONSE_BYTES: Final = 512 * 1024
+MAX_TEXT_LENGTH: Final = 255
+MAX_ERROR_TEXT_LENGTH: Final = 200
+# Number of EMS devices read for the diagnostics download at most
+MAX_DIAGNOSTIC_DEVICES: Final = 20
+
 STORAGE_VERSION: Final = 1
 
 # --- Writing (only with "allow write access") -------------------------------
@@ -67,6 +75,9 @@ LOCK_EFFECT_DELAY: Final = 300
 SERVICE_LEGIONELLA_BOOST: Final = "legionella_boost"
 ATTR_DURATION: Final = "duration"
 MAX_BOOST_HOURS: Final = 24
+# A legionella release lasts at least this long, so it cannot be used to
+# switch the boiler on and off in quick succession.
+MIN_BOOST_MINUTES: Final = 15
 
 # Heating circuit the controller entities belong to
 HEATING_CIRCUIT: Final = "hc1"

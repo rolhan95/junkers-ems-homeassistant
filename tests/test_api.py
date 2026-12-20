@@ -31,7 +31,10 @@ from .conftest import BASE, BOILER, HOST, SYSTEM, TOKEN, MockGateway
     [
         ("ems-esp.local", "ems-esp.local"),
         (" http://EMS-ESP.local/ ", "ems-esp.local"),
-        ("https://192.168.1.50/api/system", "192.168.1.50"),
+        ("http://192.168.1.50/api/system", "192.168.1.50"),
+        # An address entered with https stays encrypted.
+        ("https://192.168.1.50/api/system", "https://192.168.1.50"),
+        (" HTTPS://EMS-ESP.example.org:8443/ ", "https://ems-esp.example.org:8443"),
         ("192.168.1.50:8080", "192.168.1.50:8080"),
         ("ems-esp.local.", "ems-esp.local"),
     ],
@@ -61,9 +64,60 @@ async def test_get_system_and_device(
 async def test_token_is_sent_as_bearer(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
+    """A gateway that asks for the token when reading gets it from then on."""
+    answers = iter([401, 200, 200])
+
+    async def _answer(method: str, url: object, data: object) -> object:
+        status = next(answers)
+        return AiohttpClientMockResponse(
+            method, url, status=status, json=SYSTEM if status == 200 else None
+        )
+
+    aioclient_mock.get(f"{BASE}/system", side_effect=_answer)
+    client = _client(hass, "secret-token")
+    await client.async_get_system()
+    await client.async_get_system()
+    sent = [call[3].get("Authorization") for call in aioclient_mock.mock_calls]
+    assert sent == [None, "Bearer secret-token", "Bearer secret-token"]
+
+
+async def test_token_is_not_sent_when_reading_needs_none(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """The token stays at home as long as the gateway answers without it."""
     aioclient_mock.get(f"{BASE}/system", json=SYSTEM)
-    await _client(hass, "secret-token").async_get_system()
-    assert aioclient_mock.mock_calls[0][3]["Authorization"] == "Bearer secret-token"
+    client = _client(hass, "secret-token")
+    await client.async_get_system()
+    await client.async_get_system()
+    assert all("Authorization" not in call[3] for call in aioclient_mock.mock_calls)
+
+
+async def test_rejected_token_is_not_tried_twice(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    aioclient_mock.get(f"{BASE}/system", status=401)
+    client = _client(hass, "secret-token")
+    with pytest.raises(EmsEspAuthError):
+        await client.async_get_system()
+    assert aioclient_mock.call_count == 2
+    # Without a token there is nothing to try again with.
+    aioclient_mock.mock_calls.clear()
+    with pytest.raises(EmsEspAuthError):
+        await _client(hass).async_get_system()
+    assert aioclient_mock.call_count == 1
+
+
+async def test_https_address_is_requested_encrypted(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    aioclient_mock.get("https://ems-esp.example.org/api/system", json=SYSTEM)
+    client = EmsEspClient(
+        async_get_clientsession(hass), normalize_host("https://EMS-ESP.example.org/")
+    )
+    assert client.encrypted
+    assert client.base_url == "https://ems-esp.example.org"
+    assert (await client.async_get_system())["system"]["version"] == "3.9.1"
+    assert not _client(hass).encrypted
 
 
 @pytest.mark.parametrize(
@@ -156,6 +210,8 @@ def test_public_api_of_the_client() -> None:
         "async_get_system",
         "async_write",
         "base_url",
+        "encrypted",
+        "revoke_write",
     }
 
 

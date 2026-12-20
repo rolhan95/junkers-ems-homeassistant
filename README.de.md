@@ -77,11 +77,13 @@ eingerichtet. Sie braucht kein YAML und kein MQTT.
 Unter **Einstellungen > Geräte & Dienste > Integration hinzufügen** den
 Eintrag **Junkers EMS** wählen. Ein Gateway, das sich im Netzwerk mit einem
 Rechnernamen meldet, der mit `ems-esp` beginnt, wird von selbst angeboten.
+Name und Adresse stammen dabei vom Gerät selbst. Prüfen Sie deshalb die
+angezeigte Adresse, bevor Sie fortfahren.
 
 | Feld | Bedeutung |
 | --- | --- |
-| Adresse des Gateways | Rechnername oder IP-Adresse, zum Beispiel `ems-esp.local` |
-| Zugriffstoken | Für den Schreibzugriff nötig: Token eines Admin-Benutzers aus EMS-ESP. Zum Lesen ist bis EMS-ESP 3.9 kein Token nötig. Ab EMS-ESP 3.10 verlangt das Gateway auch zum Lesen einen API-Schlüssel. |
+| Adresse des Gateways | Rechnername oder IP-Adresse, zum Beispiel `ems-esp.local`. Mit vorangestelltem `https://` wird das Gateway verschlüsselt abgefragt, wenn es unter einer solchen Adresse erreichbar ist. |
+| Zugriffstoken | Für den Schreibzugriff nötig: Token eines Admin-Benutzers aus EMS-ESP. Zum Lesen ist bis EMS-ESP 3.9 kein Token nötig. Ab EMS-ESP 3.10 verlangt das Gateway auch zum Lesen einen API-Schlüssel. Das Token wird nur mitgesendet, wenn das Gateway es verlangt. Ohne `https://` in der Adresse geht es unverschlüsselt durch Ihr Netzwerk. |
 | Abfrageintervall | Wie oft die Werte gelesen werden, in Sekunden (Standard 30) |
 | Schreibzugriff erlauben | Standardmäßig aus. Erst wenn Sie ihn einschalten, gibt es die Gas-Freigabe, die Vorlauf-Obergrenze und die Betriebsart als Einstellungen. |
 
@@ -168,7 +170,11 @@ gibt die Therme einmalig für die gewählte Dauer frei. Als Ziel dient der
 Schalter **Gas-Freigabe**. Die Aktion lässt sich in einer Automation
 verwenden, zum Beispiel einmal pro Woche vor der Warmwasser-Desinfektion.
 
-- Die Freigabe funktioniert auch, während die Mindestsperrzeit läuft.
+- Die Freigabe dauert mindestens 15 Minuten.
+- Die Freigabe funktioniert auch, während die Mindestsperrzeit nach einer
+  Sperre von Hand läuft. Hat eine Legionellen-Freigabe die Therme wieder
+  gesperrt, gilt die Mindestsperrzeit auch für die nächste
+  Legionellen-Freigabe.
 - War die Therme vorher gesperrt, wird sie nach Ablauf der Dauer wieder
   gesperrt. War sie bereits freigegeben, bleibt sie freigegeben.
 - Solange die Freigabe läuft, lässt sich die Therme nicht sperren. Ein

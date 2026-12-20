@@ -12,11 +12,16 @@
           "allow_write": "Allow write access"
         },
         "data_description": {
-          "host": "Host name or IP address of the gateway. Example: ems-esp.local or 192.168.1.50",
-          "token": "Needed for write access: token of an admin user from EMS-ESP (Settings, Security). Up to EMS-ESP 3.9 reading needs no token, so the field can stay empty then. From EMS-ESP 3.10 the gateway asks for an API key for reading as well.",
+          "host": "Host name or IP address of the gateway. Example: ems-esp.local or 192.168.1.50 With https:// in front the integration requests the gateway encrypted. This only works if your gateway can be reached at such an address.",
+          "token": "Needed for write access: token of an admin user from EMS-ESP (Settings, Security). Up to EMS-ESP 3.9 reading needs no token, so the field can stay empty then. From EMS-ESP 3.10 the gateway asks for an API key for reading as well. The token is only sent when the gateway asks for it. Without https:// in the address it crosses your network unencrypted.",
           "scan_interval": "How often the integration reads the values, in seconds. Example: 30",
           "allow_write": "Off: the integration only reads and sends no write commands. On: the switch \"Gas release\", the setting \"Flow temperature limit\" and the selection \"Operating mode\" are added."
         }
+      },
+      "zeroconf_confirm": {
+        "title": "Check the discovered gateway",
+        "description": "A device named {name} at the address {host} announced itself as an EMS-ESP gateway on the network. This information comes from the device itself and cannot be verified.\n\nOnly continue if {host} is the address of your gateway. An access token that you enter in the next step is sent to this address.",
+        "submit": "Address is correct, set up gateway"
       },
       "reconfigure": {
         "title": "Change the gateway connection",
@@ -27,8 +32,8 @@
           "allow_write": "Allow write access"
         },
         "data_description": {
-          "host": "Host name or IP address of the gateway. Example: ems-esp.local or 192.168.1.50",
-          "token": "Needed for write access: token of an admin user from EMS-ESP (Settings, Security). Up to EMS-ESP 3.9 reading needs no token. An empty field removes the stored token.",
+          "host": "Host name or IP address of the gateway. Example: ems-esp.local or 192.168.1.50 With https:// in front the integration requests the gateway encrypted. This only works if your gateway can be reached at such an address.",
+          "token": "Needed for write access: token of an admin user from EMS-ESP (Settings, Security). Up to EMS-ESP 3.9 reading needs no token. An empty field removes the stored token. The token is only sent when the gateway asks for it. Without https:// in the address it crosses your network unencrypted.",
           "allow_write": "Off: the integration only reads and sends no write commands. On: the switch \"Gas release\", the setting \"Flow temperature limit\" and the selection \"Operating mode\" are added."
         }
       },
@@ -52,6 +57,7 @@
     },
     "abort": {
       "already_configured": "This gateway is already set up.",
+      "already_in_progress": "The setup of this gateway is already in progress.",
       "not_ems_esp": "The discovered device is not an EMS-ESP gateway.",
       "reauth_successful": "The access token was saved.",
       "reconfigure_successful": "The connection was changed."
@@ -422,16 +428,19 @@
     },
     "flow_limit_out_of_range": {
       "message": "The flow temperature limit must be between 30 and 75 °C."
+    },
+    "boost_too_short": {
+      "message": "The legionella release lasts at least {minutes} minutes. Choose a longer duration."
     }
   },
   "services": {
     "legionella_boost": {
       "name": "Start legionella release",
-      "description": "Releases the boiler once for the chosen time, for example for the weekly hot water disinfection. If the boiler was locked, it is locked again afterwards.",
+      "description": "Releases the boiler once for the chosen time, for example for the weekly hot water disinfection. If the boiler was locked, it is locked again afterwards. After a legionella release has locked the boiler again, the minimum lock time also applies to the next legionella release.",
       "fields": {
         "duration": {
           "name": "Duration",
-          "description": "The boiler stays released this long. Example: 01:30:00"
+          "description": "The boiler stays released this long, at least 15 minutes. Example: 01:30:00"
         }
       }
     }

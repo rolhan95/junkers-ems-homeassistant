@@ -21,4 +21,10 @@ First release.
 - Every write is read back. After a restart the state of the gateway is taken
   over, and nothing is changed while the gateway cannot be reached
 - Diagnostics download with the raw answers of the gateway
+- Hardened after a security review before the first release: encrypted
+  connection with an `https://` address, the access token is only sent when
+  the gateway asks for it, answers of the gateway are limited in size and
+  cleaned, redirects are not followed, a discovered gateway is confirmed with
+  its address, nothing is written once write access is withdrawn, and the
+  legionella release cannot switch the boiler in quick succession
 - German and English user interface

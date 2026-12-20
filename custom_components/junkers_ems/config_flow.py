@@ -65,7 +65,7 @@ from .const import (
     MIN_SCAN_INTERVAL,
 )
 from .coordinator import JunkersEmsConfigEntry
-from .parsing import get_path, parse_bool, parse_text
+from .parsing import get_path, parse_bool, parse_hostname
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -165,8 +165,7 @@ def _token_missing(
 
 def _gateway_hostname(system: Mapping[str, Any]) -> str | None:
     """Return the host name the gateway reports about itself."""
-    hostname = parse_text(get_path(system, "network.hostname"))
-    return hostname.lower() if hostname else None
+    return parse_hostname(get_path(system, "network.hostname"))
 
 
 class JunkersEmsConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -177,6 +176,7 @@ class JunkersEmsConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         """Initialize the flow."""
         self._discovered_host: str | None = None
+        self._discovered_name: str | None = None
 
     @staticmethod
     @callback
@@ -245,22 +245,52 @@ class JunkersEmsConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Handle a gateway announced via mDNS."""
         host = str(discovery_info.ip_address)
-        name = discovery_info.hostname.rstrip(".").removesuffix(".local").lower()
+        announced = parse_hostname(
+            discovery_info.hostname.rstrip(".").removesuffix(".local")
+        )
 
         system, error = await self._async_probe(host, None)
         if error and error != "invalid_auth":
             return self.async_abort(reason="not_ems_esp")
-        if system and (hostname := _gateway_hostname(system)):
-            name = hostname
+        name = (_gateway_hostname(system) if system else None) or announced
+        if name is None:
+            return self.async_abort(reason="not_ems_esp")
 
-        await self.async_set_unique_id(name)
+        # What a device says about itself cannot be verified. A second device
+        # with the same name therefore gets its own entry in the list instead
+        # of pushing the first one aside: the address tells them apart.
+        await self.async_set_unique_id(name, raise_on_progress=False)
         self._abort_if_unique_id_configured()
         for candidate in (host, name, f"{name}.local"):
             self._async_abort_entries_match({CONF_HOST: candidate})
+        placeholders = {"name": f"{name} ({host})"}
+        for flow in self._async_in_progress(include_uninitialized=True):
+            context = flow["context"]
+            if (
+                context.get("unique_id") == name
+                and context.get("title_placeholders") == placeholders
+            ):
+                return self.async_abort(reason="already_in_progress")
 
         self._discovered_host = host
-        self.context["title_placeholders"] = {"name": name}
-        return await self.async_step_user()
+        self._discovered_name = name
+        self.context["title_placeholders"] = placeholders
+        return await self.async_step_zeroconf_confirm()
+
+    async def async_step_zeroconf_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Let the admin check the announced address before anything is entered."""
+        if user_input is not None:
+            return await self.async_step_user()
+        self._set_confirm_only()
+        return self.async_show_form(
+            step_id="zeroconf_confirm",
+            description_placeholders={
+                "name": self._discovered_name or "",
+                "host": self._discovered_host or "",
+            },
+        )
 
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
