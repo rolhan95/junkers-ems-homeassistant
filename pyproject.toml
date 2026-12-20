@@ -1,0 +1,35 @@
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+markers = ["writes: the test may send POST requests to the mocked gateway"]
+
+[tool.coverage.run]
+source = ["custom_components/junkers_ems"]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 88
+
+[tool.ruff.lint]
+select = [
+    "A", "ASYNC", "B", "C4", "D", "E", "F", "G", "I", "ICN", "LOG", "N", "PERF",
+    "PGH", "PIE", "PL", "PT", "RET", "RSE", "RUF", "S", "SIM", "SLF", "T20",
+    "TC", "TRY", "UP", "W",
+]
+ignore = [
+    "D203", "D213",      # docstring style used by Home Assistant
+    "E501",              # line length is handled by the formatter
+    "PLR0911", "PLR0912", "PLR0913", "PLR2004",
+    "TRY003", "TRY300", "TRY400",
+    "TC001", "TC002", "TC003",  # Home Assistant imports types at runtime
+    "RUF001", "RUF002", "RUF003",
+]
+
+[tool.ruff.lint.isort]
+force-sort-within-sections = true
+known-first-party = ["custom_components.junkers_ems"]
+combine-as-imports = true
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D", "S101", "S105", "S106", "SLF001", "PLR2004", "PT011"]
