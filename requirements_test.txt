@@ -1,4 +1,7 @@
 # Testumgebung (Home Assistant 2026.12.3, Python 3.14)
+# Mit den Versionsvorgaben von Home Assistant installieren:
+#   pip install -r requirements_test.txt -c <site-packages>/homeassistant/package_constraints.txt
+# Der Prueflauf macht das selbst (.github/workflows/tests.yml).
 pytest-homeassistant==2026.12.3
 pytest-cov==7.1.0
 pytest-timeout==2.4.0
