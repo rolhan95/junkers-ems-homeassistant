@@ -1,5 +1,12 @@
 # Junkers EMS for Home Assistant
 
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/rolhan95/junkers-ems-homeassistant/main/custom_components/junkers_ems/brand/dark_logo.png">
+    <img src="https://raw.githubusercontent.com/rolhan95/junkers-ems-homeassistant/main/custom_components/junkers_ems/brand/logo.png" alt="Junkers EMS" height="64">
+  </picture>
+</p>
+
 [Deutsch](README.de.md)
 
 Junkers EMS connects a Junkers gas boiler to Home Assistant through an

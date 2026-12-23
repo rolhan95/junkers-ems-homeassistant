@@ -1,5 +1,12 @@
 # Junkers EMS für Home Assistant
 
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/rolhan95/junkers-ems-homeassistant/main/custom_components/junkers_ems/brand/dark_logo.png">
+    <img src="https://raw.githubusercontent.com/rolhan95/junkers-ems-homeassistant/main/custom_components/junkers_ems/brand/logo.png" alt="Junkers EMS" height="64">
+  </picture>
+</p>
+
 [English](README.md)
 
 Junkers EMS bindet eine Junkers-Gastherme über ein
