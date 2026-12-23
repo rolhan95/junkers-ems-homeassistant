@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Logo of the integration for light and dark themes
 - Requires Home Assistant 2026.12 or newer. The tests now run against Home
   Assistant 2026.12.3
 
