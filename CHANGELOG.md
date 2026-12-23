@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 - 2026-12-23
 
-- Logo of the integration for light and dark themes
+- Logo of the integration for light and dark themes, next to the icon
 - Requires Home Assistant 2026.12 or newer. The tests now run against Home
   Assistant 2026.12.3
+- No change to the functions of the integration
 
 ## 0.1.0 - 2026-12-20
 
