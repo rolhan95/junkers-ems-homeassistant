@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from http import HTTPStatus
 from pathlib import Path
 import struct
 
+from homeassistant.core import HomeAssistant
+from homeassistant.setup import async_setup_component
 import pytest
+from pytest_homeassistant.typing import ClientSessionGenerator
 
 BRAND = Path(__file__).parent.parent / "custom_components" / "junkers_ems" / "brand"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -45,3 +49,26 @@ def test_logo_is_landscape_and_transparent(name: str, height: int) -> None:
 def test_dark_logo_has_the_size_of_the_light_logo() -> None:
     assert _header("dark_logo.png")[:2] == _header("logo.png")[:2]
     assert _header("dark_logo@2x.png")[:2] == _header("logo@2x.png")[:2]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "icon.png",
+        "icon@2x.png",
+        "logo.png",
+        "logo@2x.png",
+        "dark_logo.png",
+        "dark_logo@2x.png",
+    ],
+)
+async def test_home_assistant_serves_the_image_of_the_integration(
+    hass: HomeAssistant, hass_client: ClientSessionGenerator, name: str
+) -> None:
+    assert await async_setup_component(hass, "brands", {})
+    client = await hass_client()
+
+    response = await client.get(f"/api/brands/integration/junkers_ems/{name}")
+
+    assert response.status == HTTPStatus.OK
+    assert await response.read() == (BRAND / name).read_bytes()
