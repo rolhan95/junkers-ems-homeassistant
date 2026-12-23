@@ -24,3 +24,13 @@ reason = "orjson is pinned by Home Assistant core; no fixed version; not used by
 id = "PYSEC-2026-4406"
 ignoreUntil = 2027-03-01
 reason = "orjson is pinned by Home Assistant core; no fixed version; not used by this integration"
+
+# Pillow is not a dependency of this integration either. Home Assistant core
+# pins Pillow 13.0.0, and on 2026-12-23 no fixed version exists. The integration
+# does not import Pillow. Only the developer script tools/build_brand.py uses it,
+# to draw the brand images, and it reads no image files and uses no ImageMath.
+
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+ignoreUntil = 2027-03-01
+reason = "Pillow is pinned by Home Assistant core; no fixed version; not used by this integration"
