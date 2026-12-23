@@ -2,6 +2,9 @@
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+# Load Home Assistant first. It has to be imported before any other plugin
+# imports httpx, and the order of the installed plugins is not fixed.
+addopts = "-p pytest_homeassistant"
 # A test that waits for a lock must fail, not hang.
 timeout = 120
 markers = ["writes: the test may send POST requests to the mocked gateway"]
