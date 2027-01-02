@@ -9,6 +9,8 @@
 
 [Deutsch](README.de.md)
 
+[![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=rolhan95&repository=junkers-ems-homeassistant&category=integration)
+
 Junkers EMS connects a Junkers gas boiler to Home Assistant through an
 [EMS-ESP](https://emsesp.org) gateway. It reads the boiler and the heating
 controller over the REST API of the gateway and adds figures that show how the
@@ -67,6 +69,20 @@ needs no YAML and no MQTT.
   optional.
 
 ## Installation
+
+**The quickest way is to use the two buttons** (HACS has to be installed):
+
+1. Open the repository in HACS, choose **Download** and restart Home Assistant:
+
+   [![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=rolhan95&repository=junkers-ems-homeassistant&category=integration)
+
+2. After the restart, start the setup:
+
+   [![Set up the integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=junkers_ems)
+
+The first time, the "My Home Assistant" page asks for the address of your Home Assistant.
+
+To do it by hand:
 
 1. Open HACS in Home Assistant.
 2. Add `https://github.com/rolhan95/junkers-ems-homeassistant` as a custom
