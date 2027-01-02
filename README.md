@@ -20,6 +20,16 @@ the boiler works as a peak-load generator next to a heat pump.
 The integration is set up entirely in the Home Assistant user interface. It
 needs no YAML and no MQTT.
 
+## Screenshots
+
+All pictures show simulated devices and example values. Select a picture to enlarge it.
+
+<a href="https://raw.githubusercontent.com/rolhan95/junkers-ems-homeassistant/main/docs/images/dashboard.en.png"><img src="https://raw.githubusercontent.com/rolhan95/junkers-ems-homeassistant/main/docs/images/dashboard.en.png" alt="Dashboard with flow and return temperature, burner, gas release, controller and gas consumption" width="860"></a>
+
+| Setup | Device | Options |
+| :---: | :---: | :---: |
+| <a href="https://raw.githubusercontent.com/rolhan95/junkers-ems-homeassistant/main/docs/images/setup.en.png"><img src="https://raw.githubusercontent.com/rolhan95/junkers-ems-homeassistant/main/docs/images/setup.en.png" alt="Setup dialog with gateway address, access token, polling interval and write access" width="270"></a> | <a href="https://raw.githubusercontent.com/rolhan95/junkers-ems-homeassistant/main/docs/images/device.en.png"><img src="https://raw.githubusercontent.com/rolhan95/junkers-ems-homeassistant/main/docs/images/device.en.png" alt="Device page of the gas boiler with its settings and sensors" width="270"></a> | <a href="https://raw.githubusercontent.com/rolhan95/junkers-ems-homeassistant/main/docs/images/options.en.png"><img src="https://raw.githubusercontent.com/rolhan95/junkers-ems-homeassistant/main/docs/images/options.en.png" alt="Options with gas meter, calorific value, heat of the heat pump and minimum runtime" width="270"></a> |
+
 ## Features
 
 - **Reads only unless you allow more.** Without write access the integration

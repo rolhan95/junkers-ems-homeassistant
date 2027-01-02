@@ -21,6 +21,16 @@ Wärmepumpe nur die Spitzenlast abdeckt.
 Die Integration wird vollständig in der Oberfläche von Home Assistant
 eingerichtet. Sie braucht kein YAML und kein MQTT.
 
+## Bilder
+
+Alle Bilder zeigen nachgebildete Geräte und Beispielwerte. Ein Klick vergrößert das Bild.
+
+<a href="https://raw.githubusercontent.com/rolhan95/junkers-ems-homeassistant/main/docs/images/dashboard.de.png"><img src="https://raw.githubusercontent.com/rolhan95/junkers-ems-homeassistant/main/docs/images/dashboard.de.png" alt="Dashboard mit Vorlauf- und Rücklauftemperatur, Brenner, Gas-Freigabe, Regler und Gasverbrauch" width="860"></a>
+
+| Einrichtung | Gerät | Optionen |
+| :---: | :---: | :---: |
+| <a href="https://raw.githubusercontent.com/rolhan95/junkers-ems-homeassistant/main/docs/images/setup.de.png"><img src="https://raw.githubusercontent.com/rolhan95/junkers-ems-homeassistant/main/docs/images/setup.de.png" alt="Einrichtungsdialog mit Gateway-Adresse, Zugriffstoken, Abfrageintervall und Schreibzugriff" width="270"></a> | <a href="https://raw.githubusercontent.com/rolhan95/junkers-ems-homeassistant/main/docs/images/device.de.png"><img src="https://raw.githubusercontent.com/rolhan95/junkers-ems-homeassistant/main/docs/images/device.de.png" alt="Geräteseite der Gastherme mit Einstellungen und Sensoren" width="270"></a> | <a href="https://raw.githubusercontent.com/rolhan95/junkers-ems-homeassistant/main/docs/images/options.de.png"><img src="https://raw.githubusercontent.com/rolhan95/junkers-ems-homeassistant/main/docs/images/options.de.png" alt="Optionen mit Gaszähler, Brennwert, Wärme der Wärmepumpe und Mindestlaufzeit" width="270"></a> |
+
 ## Funktionen
 
 - **Liest nur, solange Sie nichts anderes erlauben.** Ohne Schreibzugriff
