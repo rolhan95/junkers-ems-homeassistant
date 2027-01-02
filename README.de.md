@@ -9,6 +9,8 @@
 
 [English](README.md)
 
+[![In HACS öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=rolhan95&repository=junkers-ems-homeassistant&category=integration)
+
 Junkers EMS bindet eine Junkers-Gastherme über ein
 [EMS-ESP](https://emsesp.org)-Gateway in Home Assistant ein. Die Integration
 liest Therme und Heizungsregler über die REST-API des Gateways und ergänzt
@@ -73,6 +75,20 @@ eingerichtet. Sie braucht kein YAML und kein MQTT.
   optional.
 
 ## Installation
+
+**Am schnellsten mit den beiden Knöpfen** (HACS muss installiert sein):
+
+1. Repository in HACS öffnen, **Herunterladen** wählen und Home Assistant neu starten:
+
+   [![In HACS öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=rolhan95&repository=junkers-ems-homeassistant&category=integration)
+
+2. Nach dem Neustart die Einrichtung starten:
+
+   [![Integration einrichten](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=junkers_ems)
+
+Beim ersten Mal fragt die Seite von „My Home Assistant“ nach der Adresse Ihres Home Assistant.
+
+Von Hand geht es so:
 
 1. HACS in Home Assistant öffnen.
 2. `https://github.com/rolhan95/junkers-ems-homeassistant` als
